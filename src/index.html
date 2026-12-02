@@ -220,23 +220,22 @@
     </div>
     <p class="hint">Uses the current view. The time stamp and bar follow the flood layer while it is shown.</p>
   </section>
-  <section data-tab="water" class="tabhide">
-    <h2>Hazard and land layers</h2>
-    <div id="arList"></div>
-    <p class="hint" id="arNone">None in this model yet. Flood hazard areas, land use capability (LUC) and soil layers come in with "Get data for an area" where a saved layer covers the site, or paste a layer address under Pipes and services below.</p>
-    <p class="hint">These are copies of published council and Manaaki Whenua layers, cut to the model. District plan layers are named by plan version: check the ePlan for what has legal effect. LUC and soil mapping is regional scale (about 1:50,000) and is not a site survey.</p>
-  </section>
-  <section data-tab="water" class="tabhide">
-    <h2>Pipes and services</h2>
+  <section data-tab="model">
+    <h2>Map layers</h2>
+    <div class="row"><input id="mlSearch" type="search" placeholder="Search: flood, LUC, soil, stormwater…" style="flex:1"></div>
+    <div id="mlBox" style="max-height:320px;overflow:auto"><div id="arList"></div><div id="nwList"></div><div id="mlAvail"></div></div>
+    <p class="hint" id="arNone">Council and national layers that cover the model are listed here once a context is loaded: flood hazard areas, land use capability (LUC), soils and pipe networks. Tick one to fetch the part inside the model and show it.</p>
+    <p class="hint">Copies of published council and Manaaki Whenua layers, cut to the model. District plan layers are named by plan version: check the ePlan for what has legal effect. LUC and soil mapping is regional scale (about 1:50,000), not a site survey. Pipe positions are indicative.</p>
+    <details><summary>Add a layer, API keys and settings</summary>
     <div class="row"><button id="nwAdd" style="flex:1">Add network file…</button><input id="nwFile" type="file" multiple hidden accept=".geojson,.json,.shp,.zip"></div>
     <div class="row"><input id="nwUrl" type="text" placeholder="Layer address: …/FeatureServer/0 or …/layer/12345" style="flex:1"><button id="nwGet">Get</button></div>
     <div class="row"><input id="nwName" type="text" placeholder="Name, e.g. Waipā stormwater pipes" style="flex:1"><label class="ck" style="flex:none"><input type="checkbox" id="nwKeep" checked> Save</label></div>
     <div class="row"><label class="ck"><input type="checkbox" id="nwAuto" checked> Fetch saved layers with "Get data for an area"</label></div>
     <details><summary>Saved layers (<span id="nwSavedN"></span>)</summary><div id="nwSaved" style="max-height:180px;overflow:auto"></div><div id="nwKeys"></div><div class="row"><button id="nwNow" style="flex:1">Check saved layers for this area now</button></div>
       <p class="hint">Each saved layer is asked for whatever falls inside the model; other districts are skipped. Layers marked (key) come from a council data service that needs your own free API key: sign in on that site, create a key, and paste it here. It is kept on this computer only.</p></details>
-    <div id="nwList"></div>
     <div class="row"><label>Height</label><input id="nwOff" type="number" value="0.3" step="0.1" title="Metres above (+) or below (−) the ground surface"><span class="note">m</span><label style="width:auto">Width</label><input id="nwW" type="number" value="0.8" step="0.1" min="0.1"><span class="note">m</span></div>
     <p class="hint">Lines and points as GeoJSON or shapefile, or the address of a council ArcGIS layer (downloads the part inside the model). Council layers are listed on the <a href="https://data-waikatolass.opendata.arcgis.com/" target="_blank" rel="noopener">Waikato Data Portal</a>. Drawn on the ground surface: asset positions can be several metres out and depths are not modelled.</p>
+    </details>
   </section>
   <section>
     <h2>Export image</h2>

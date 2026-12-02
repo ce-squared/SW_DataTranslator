@@ -1,6 +1,6 @@
 // LAZ Viewer desktop shell. The app itself is the single page in dist/index.html; this file gives it a window,
 // menus, and the few things a web page cannot do: save downloads to disk and read files it has saved.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, net } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, net, clipboard } = require('electron');
 const path = require('path'), fs = require('fs'), fsp = fs.promises, os = require('os');
 
 let win = null;
@@ -20,6 +20,8 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  // Right-click menu in text boxes (Electron has none by default)
+  win.webContents.on('context-menu', (_e, p) => { if (p.isEditable) Menu.buildFromTemplate([{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { type: 'separator' }, { role: 'selectAll' }]).popup({ window: win }); else if (p.selectionText) Menu.buildFromTemplate([{ role: 'copy' }]).popup({ window: win }); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//i.test(url)) shell.openExternal(url); } });
   win.on('closed', () => { win = null; });
@@ -70,6 +72,7 @@ ipcMain.handle('os:tmpdir', () => os.tmpdir());
 ipcMain.handle('os:homedir', () => os.homedir());
 ipcMain.handle('os:platform', () => process.platform);
 ipcMain.handle('app:version', () => app.getVersion());
+ipcMain.handle('clipboard:text', () => clipboard.readText());
 // Downloads run here, not in the page, so they are not blocked by browser cross-origin rules and can stream to disk.
 ipcMain.handle('download', async (_e, url, p) => {
   if (!/^https:\/\//i.test(url)) throw new Error('Only https downloads are allowed.');

@@ -211,7 +211,7 @@ export function installExtras(C) {
     if (!S.meta) return toast('Load a context first, then add the network.', 6000);
     if (!data.lines.length && !data.points.length) return toast(name + ' has no lines or points.', 6000);
     const clean = name.replace(/\.(geojson|json|shp)$/i, '').replace(/[_-]+/g, ' '), N = { name: clean, color: netColour(name), visible: true, data };
-    S.nets.push(N); drapeNet(N); renderNets(); C.renderKey(); dirty(); if (quiet) return; tab('water');
+    S.nets.push(N); drapeNet(N); renderNets(); C.renderKey(); dirty(); if (quiet) return; tab('model');
     const len = data.lines.reduce((a, l) => a + l.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - l[i][0], p[1] - l[i][1]), 0), 0);
     toast(`${clean}: ${data.lines.length.toLocaleString('en-NZ')} lines (${Math.round(len).toLocaleString('en-NZ')} m) and ${data.points.length.toLocaleString('en-NZ')} points, drawn on the ground surface. Positions are indicative.`, 9000);
   }
@@ -222,6 +222,7 @@ export function installExtras(C) {
       const nm = el('input', { type: 'text', value: N.name, style: 'flex:1;border:none;background:none;padding:0' }); nm.onchange = () => { N.name = nm.value; C.renderKey(); };
       const x = el('button', { className: 'x', textContent: '×' }); x.onclick = () => { N.obj.removeFromParent(); S.nets.splice(S.nets.indexOf(N), 1); renderNets(); C.renderKey(); dirty(); };
       box.append(el('div', { className: 'layer' }, v, c, nm, x)); }
+    renderAvail();
   }
   $('nwAdd').onclick = () => $('nwFile').click();
   $('nwFile').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await C.handleFiles(f); };
@@ -264,10 +265,10 @@ export function installExtras(C) {
     const id = sc ? srcId(sc) : null, old = id && S.areas.find(a => a.src === id); if (old) { old.obj?.removeFromParent(); S.areas.splice(S.areas.indexOf(old), 1); }
     const clean = name.replace(/\.(geojson|json|shp)$/i, '').replace(/[_]+/g, ' '), A = { name: clean, src: id, color: areaColour(clean), opacity: 1, visible: !(sc && sc.off && quiet), data, credit: sc?.credit || '' };
     classify(A, sc); S.areas.push(A); drapeArea(A); renderAreas(); C.renderKey(); dirty(); if (quiet) return;
-    tab('water'); toast(`${clean}: ${data.polys.length.toLocaleString('en-NZ')} area${data.polys.length === 1 ? '' : 's'} inside the model${A.classes ? ', coloured by ' + A.field : ''}. Check the source for the current version before relying on it.`, 9000);
+    tab('model'); toast(`${clean}: ${data.polys.length.toLocaleString('en-NZ')} area${data.polys.length === 1 ? '' : 's'} inside the model${A.classes ? ', coloured by ' + A.field : ''}. Check the source for the current version before relying on it.`, 9000);
   }
   function renderAreas() {
-    const box = $('arList'); box.replaceChildren(); $('arNone').hidden = !!S.areas.length;
+    const box = $('arList'); box.replaceChildren(); renderAvail();
     for (const A of S.areas) { const v = el('input', { type: 'checkbox', checked: A.visible }); v.onchange = () => { A.visible = v.checked; A.obj.visible = v.checked; C.renderKey(); dirty(); };
       const c = el('input', { type: 'color', value: A.color, title: A.classes ? 'Coloured by class' : 'Colour' }); c.disabled = !!A.classes; c.oninput = () => { A.color = c.value; drapeArea(A); C.renderKey(); dirty(); };
       const nm = el('input', { type: 'text', value: A.name, style: 'flex:1;border:none;background:none;padding:0' }); nm.onchange = () => { A.name = nm.value; C.renderKey(); };
@@ -304,19 +305,40 @@ export function installExtras(C) {
   const SKEY = 'lazviewer.networkSources', loadMine = () => { try { return JSON.parse(localStorage.getItem(SKEY) || '[]'); } catch { return []; } }, saveMine = (a) => { try { localStorage.setItem(SKEY, JSON.stringify(a)); } catch { /* storage unavailable */ } };
   const allSources = () => { const mine = loadMine(); return [...mine.map(m => ({ ...m, mine: true })), ...NETWORK_SOURCES.filter(n => !mine.some(m => srcId(m) === srcId(n)))]; };
   const covers = (sc) => { if (!sc.ll) return true; const b = sceneBoxNZTM(), a = C.nztmToLatLon(b[0], b[1]), c = C.nztmToLatLon(b[2], b[3]); return c.lon > sc.ll[0] && a.lon < sc.ll[2] && c.lat > sc.ll[1] && a.lat < sc.ll[3]; };
+  // Map layers list: what is loaded (with its controls), then every saved layer that covers the model and is not loaded yet.
+  const srcState = new Map(), STATE = { none: 'nothing here', key: 'needs API key', failed: 'not reachable' };
+  function filterLayers() { const q = $('mlSearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean); for (const r of $('mlBox').querySelectorAll('.layer')) { const t0 = (r.dataset.q || r.querySelector('input[type=text]')?.value || r.textContent).toLowerCase(), t = t0 + (/land use capab/.test(t0) ? ' luc soil hpl' : '') + (/storm/.test(t0) ? ' sw pipes three waters' : '') + (/waste/.test(t0) ? ' ww sewer pipes three waters' : '') + (/water (supply|main|line|point|hydrant|valve)/.test(t0) ? ' pipes three waters' : '') + (/flood|pond|defended/.test(t0) ? ' hazard flood' : ''); r.style.display = q.every(w => t.includes(w)) ? '' : 'none'; } }
+  function renderAvail() {
+    const box = $('mlAvail'); if (!box) return; box.replaceChildren(); $('arNone').hidden = !!S.meta; if (!S.meta) return;
+    const loaded = new Set([...S.nets, ...S.areas].map(x => x.src).filter(Boolean)), rank = { undefined: 0, key: 1, failed: 2, none: 3 };
+    const rows = allSources().filter(covers).filter(sc => !loaded.has(srcId(sc))).sort((a, b) => rank[srcState.get(srcId(a))] - rank[srcState.get(srcId(b))]);
+    for (const sc of rows) { const id = srcId(sc), st = srcState.get(id), v = el('input', { type: 'checkbox' }), nm = el('span', { textContent: sc.name, style: 'flex:1' + (st === 'none' ? ';color:var(--mute)' : '') }), note = el('span', { className: 'note', textContent: st ? STATE[st] : '', style: 'flex:none' });
+      v.onchange = async () => { if (!v.checked) return; try { await busy(`Fetching ${sc.name}…`); const n = await fetchLayer(sc, true); if (n) { const L = [...S.nets, ...S.areas].find(x => x.src === id); if (L && !L.visible) { L.visible = true; L.obj.visible = true; } srcState.delete(id); renderNets(); renderAreas(); C.renderKey(); dirty(); } else { srcState.set(id, 'none'); renderAvail(); } }
+        catch (e) { srcState.set(id, e.needKey ? 'key' : 'failed'); renderAvail(); toast(e.needKey ? `${sc.name} needs your API key for ${e.needKey}. Add it under "Add a layer, API keys and settings" below the list.` : `Could not fetch ${sc.name}${e.message ? ': ' + e.message : ''}.`, 9000); } finally { await busy(''); } };
+      const row = el('div', { className: 'layer' }, v, nm, note); row.dataset.q = sc.name + ' ' + (sc.council || ''); box.append(row); }
+    filterLayers();
+  }
+  $('mlSearch').oninput = filterLayers;
   function renderSources() {
     const box = $('nwSaved'); box.replaceChildren(); const src = allSources(); $('nwSavedN').textContent = `${src.length} saved`;
     for (const sc of src) { const x = el('button', { className: 'x', textContent: '×', title: sc.mine ? 'Forget this layer' : 'Built in' }); x.disabled = !sc.mine; x.style.visibility = sc.mine ? '' : 'hidden'; x.onclick = () => { saveMine(loadMine().filter(m => srcId(m) !== srcId(sc))); renderSources(); };
       box.append(el('div', { className: 'rrow' }, el('span', { textContent: sc.name + (sc.kx ? ' (key)' : ''), title: srcId(sc) }), x)); }
+    renderAvail();
     const keys = loadKeys(), hosts = [...new Set(allSources().filter(x => x.kx).map(x => x.kx[0]))], kb = $('nwKeys'); kb.replaceChildren();
-    for (const h of hosts) { const inp = el('input', { type: 'password', value: keys[h] || '', placeholder: 'API key', style: 'flex:1' }); inp.onchange = () => { const k = loadKeys(); if (inp.value.trim()) k[h] = inp.value.trim(); else delete k[h]; try { localStorage.setItem(KKEY, JSON.stringify(k)); } catch { /* storage unavailable */ } };
-      kb.append(el('div', { className: 'row' }, el('span', { className: 'note', textContent: h, style: 'flex:1;white-space:normal' }), inp)); }
+    for (const h of hosts) {                                   // one key box per data service: type or paste, shown as text while editing
+      const inp = el('input', { type: 'password', value: keys[h] || '', placeholder: 'API key', style: 'flex:1;min-width:0', autocomplete: 'off', spellcheck: false }), st = el('span', { className: 'note', style: 'flex:none' });
+      const save = () => { const k = loadKeys(), v = inp.value.replace(/\s+/g, ''); inp.value = v; if (v) k[h] = v; else delete k[h]; try { localStorage.setItem(KKEY, JSON.stringify(k)); } catch { /* storage unavailable */ } st.textContent = v ? `saved · ${v.length} characters` : 'no key'; for (const [k2, v2] of srcState) if (v2 === 'key') srcState.delete(k2); renderAvail(); };
+      inp.oninput = save; inp.onfocus = () => { inp.type = 'text'; }; inp.onblur = () => { inp.type = 'password'; };
+      const pb = el('button', { textContent: 'Paste', style: 'flex:none' }); pb.onclick = async () => { try { const t = window.lazDesktop?.clipboardText ? await window.lazDesktop.clipboardText() : await navigator.clipboard.readText(); if (t && t.trim()) { inp.value = t.trim(); save(); } else toast('The clipboard is empty. Copy the key on the data service site first.', 6000); } catch { toast('Could not read the clipboard. Click in the box and use Edit > Paste.', 7000); } };
+      st.textContent = keys[h] ? `saved · ${keys[h].length} characters` : 'no key';
+      kb.append(el('div', { className: 'note', textContent: h, style: 'margin-top:6px;white-space:normal' }), el('div', { className: 'row' }, inp, pb), el('div', { className: 'row' }, st)); }
   }
   async function fetchSavedNetworks(report = true) {
     if (!$('nwAuto').checked || !S.meta) return; const got = [], failed = [], keys = new Set(), todo = allSources().filter(covers);
-    for (const sc of todo) { await busy(`Checking saved council and land layers… ${sc.name}`); try { const n = await fetchLayer(sc, true); if (n) got.push(sc.name); } catch (e) { if (e.needKey) keys.add(e.needKey); else failed.push(sc.name); } }
-    await busy(''); const res = { got, failed, needKey: [...keys] }; { const hid = S.areas.filter(a => !a.visible && a.src).map(a => a.name); if (report && hid.length) setTimeout(() => toast(`Also fetched but switched off: ${hid.join(', ')}. Turn them on in the Water tab.`, 9000), 13500); }
-    if (report && (got.length || failed.length || keys.size)) toast(`${got.length ? 'Network layers added: ' + got.join(', ') + '. Positions are indicative.' : 'No saved network layers have anything in this area.'}${failed.length ? ' Could not reach: ' + failed.join(', ') + '.' : ''}${keys.size ? ' Add your API key for ' + [...keys].join(', ') + ' (Water tab, Saved layers) to get its layers.' : ''}`, 13000);
+    for (const sc of todo) { await busy(`Checking saved council and land layers… ${sc.name}`); try { const n = await fetchLayer(sc, true); if (n) got.push(sc.name); else srcState.set(srcId(sc), 'none'); } catch (e) { if (e.needKey) { keys.add(e.needKey); srcState.set(srcId(sc), 'key'); } else { failed.push(sc.name); srcState.set(srcId(sc), 'failed'); } } }
+    renderAvail();
+    await busy(''); const res = { got, failed, needKey: [...keys] }; { const hid = S.areas.filter(a => !a.visible && a.src).map(a => a.name); if (report && hid.length) setTimeout(() => toast(`Also fetched but switched off: ${hid.join(', ')}. Turn them on under Map layers.`, 9000), 13500); }
+    if (report && (got.length || failed.length || keys.size)) toast(`${got.length ? 'Network layers added: ' + got.join(', ') + '. Positions are indicative.' : 'No saved network layers have anything in this area.'}${failed.length ? ' Could not reach: ' + failed.join(', ') + '.' : ''}${keys.size ? ' Add your API key for ' + [...keys].join(', ') + ' (Model tab, Map layers, Add a layer) to get its layers.' : ''}`, 13000);
     return res;
   }
   $('nwGet').onclick = async () => {
@@ -458,7 +480,7 @@ export function installExtras(C) {
   };
 
   // ================================================================ context changes, tabs, desktop menu
-  S.onContext = () => { for (const s of S.flood.sets) buildMesh(s); applyFlood(); S.nets.forEach(drapeNet); renderNets(); S.areas.forEach(drapeArea); renderAreas(); };
+  S.onContext = () => { for (const s of S.flood.sets) buildMesh(s); applyFlood(); S.nets.forEach(drapeNet); renderNets(); S.areas.forEach(drapeArea); srcState.clear(); renderAreas(); };
   function tab(name) { const b = document.querySelector(`[data-tabbtn="${name}"]`); if (b && !b.classList.contains('on')) b.click(); }
   if (window.lazDesktop) {
     document.body.classList.add('desktop');

@@ -1,6 +1,6 @@
 {
   "name": "laz-viewer",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "LAZ Viewer: clay context models from public LiDAR for shading, flood and urban design assessment",
   "author": "Studio Wainui",
   "private": true,
