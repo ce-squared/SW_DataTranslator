@@ -7,6 +7,7 @@ import { readTiff, parseAsc, classifyName, prepGrid, fillAndFlow, rainOnGrid } f
 import { terrainAt, buildCoarse } from './terrain.js';
 import { unzip } from './unzip.js';
 import { makeVideo } from './video.js';
+import { NETWORK_SOURCES } from './networks.js';
 
 const DEPTH = [[0.1, '#cfeaf6', 'under 0.1 m'], [0.3, '#8ccbea', '0.1 – 0.3 m'], [0.5, '#4a9ad6', '0.3 – 0.5 m'], [1.0, '#1f5fb3', '0.5 – 1.0 m'], [Infinity, '#0c2c78', 'over 1.0 m']];
 const VEL = [[0.5, '#fde8a4', 'under 0.5 m/s'], [1.0, '#f8b155', '0.5 – 1 m/s'], [2.0, '#e6602b', '1 – 2 m/s'], [Infinity, '#9f1629', 'over 2 m/s']];
@@ -17,7 +18,7 @@ const PN = [['06-21', 'Winter solstice'], ['09-23', 'Spring equinox'], ['12-22',
 
 export function installExtras(C) {
   const { S, THREE, world, $, el, toast, busy, dirty } = C;
-  Object.assign(S, { flood: { sets: [], active: null, frame: 0, mode: 'depth', max: false, playing: null }, nets: [], stampOn: true, barOn: true, study: null });
+  Object.assign(S, { flood: { sets: [], active: null, frame: 0, mode: 'depth', max: false, playing: null }, nets: [], areas: [], stampOn: true, barOn: true, study: null });
   const fileOf = (name, data) => new File([data], name);
   let deferred = [];
 
@@ -179,12 +180,13 @@ export function installExtras(C) {
     return [x, y];
   }
   function parseLineJson(j) {
-    const lines = [], points = []; let attrs = null;
+    const lines = [], points = [], polys = []; let attrs = null;
+    const PG = (rings, f) => { const r = rings.filter(c => c.length > 2).map(c => c.map(p => toNZTM(p[0], p[1]))); if (r.length) polys.push({ rings: r, props: f.properties || f.attributes || {} }); };
     const L = (c) => { if (c.length > 1) lines.push(c.map(p => toNZTM(p[0], p[1]))); };
     for (const f of j.features || []) { const g = f.geometry; if (!g) continue; attrs = attrs || f.properties || f.attributes;
-      if (g.paths) g.paths.forEach(L); else if (g.x != null) points.push(toNZTM(g.x, g.y));
+      if (g.paths) g.paths.forEach(L); else if (g.rings) PG(g.rings, f); else if (g.type === 'Polygon') PG(g.coordinates, f); else if (g.type === 'MultiPolygon') PG(g.coordinates.flat(), f); else if (g.x != null) points.push(toNZTM(g.x, g.y));
       else if (g.type === 'LineString') L(g.coordinates); else if (g.type === 'MultiLineString') g.coordinates.forEach(L); else if (g.type === 'Point') points.push(toNZTM(g.coordinates[0], g.coordinates[1])); else if (g.type === 'MultiPoint') g.coordinates.forEach(p => points.push(toNZTM(p[0], p[1]))); }
-    return { lines, points, fields: attrs ? Object.keys(attrs) : [] };
+    return { lines, points, polys, fields: attrs ? Object.keys(attrs) : [] };
   }
   function parseShpLines(buf) {
     const dv = new DataView(buf), lines = [], points = []; let p = 100;
@@ -205,11 +207,11 @@ export function installExtras(C) {
     if (N.data.points.length) { const pp = new Float32Array(N.data.points.length * 3); N.data.points.forEach((p, i) => pp.set(P(p[0], p[1]).map((v, a) => a === 1 ? v + 0.15 : v), i * 3)); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pp, 3)); const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: N.color, size: Math.max(1.2, (+$('nwW').value || 0.8) * 2.2), sizeAttenuation: true })); pts.raycast = () => {}; grp.add(pts); }
     grp.visible = N.visible; N.obj = grp; world.add(grp);
   }
-  function addNetwork(name, data) {
+  function addNetwork(name, data, quiet) {
     if (!S.meta) return toast('Load a context first, then add the network.', 6000);
     if (!data.lines.length && !data.points.length) return toast(name + ' has no lines or points.', 6000);
     const clean = name.replace(/\.(geojson|json|shp)$/i, '').replace(/[_-]+/g, ' '), N = { name: clean, color: netColour(name), visible: true, data };
-    S.nets.push(N); drapeNet(N); renderNets(); C.renderKey(); dirty(); tab('water');
+    S.nets.push(N); drapeNet(N); renderNets(); C.renderKey(); dirty(); if (quiet) return; tab('water');
     const len = data.lines.reduce((a, l) => a + l.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - l[i][0], p[1] - l[i][1]), 0), 0);
     toast(`${clean}: ${data.lines.length.toLocaleString('en-NZ')} lines (${Math.round(len).toLocaleString('en-NZ')} m) and ${data.points.length.toLocaleString('en-NZ')} points, drawn on the ground surface. Positions are indicative.`, 9000);
   }
@@ -225,24 +227,125 @@ export function installExtras(C) {
   $('nwFile').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await C.handleFiles(f); };
   $('nwOff').onchange = $('nwW').onchange = () => { S.nets.forEach(drapeNet); dirty(); };
   function sceneBoxNZTM() { if (S.terrain) { const t = S.terrain; return [S.origin[0] + t.x0, S.origin[1] + t.y0, S.origin[0] + t.x0 + t.W * t.cell, S.origin[1] + t.y0 + t.H * t.cell]; } const e = S.meta?.extent_m || [500, 500]; return [S.origin[0], S.origin[1], S.origin[0] + e[0], S.origin[1] + e[1]]; }
+  // ================================================================ area layers: flood hazard areas, land use capability, soils, any polygon layer
+  // Painted onto a picture laid over the ground. Each layer is one colour, or coloured by class (LUC 1 to 8, or the values of one field).
+  const LUC_COL = ['#1a7837', '#5aae61', '#a6dba0', '#e6f0a3', '#fee08b', '#fdae61', '#d6604d', '#8073ac'], CAT_COL = ['#4e79a7', '#f28e2b', '#59a14f', '#b07aa1', '#edc948', '#76b7b2', '#e15759', '#9c755f', '#ff9da7', '#86bc86'];
+  const ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8 };
+  const lucClass = (v) => { const t = String(v ?? '').trim(), m = t.match(/^[1-8]/) || null; if (m) return +m[0]; const r = t.toLowerCase().match(/^(viii|vii|vi|iv|v|iii|ii|i)(?![a-z]{3})/); return r ? ROMAN[r[1]] : 0; };
+  const areaColour = (n) => /high.risk/i.test(n) ? '#b2182b' : /pond/i.test(n) ? '#2166ac' : /defend/i.test(n) ? '#8c6bb1' : /climate/i.test(n) ? '#f4a259' : /flood|inundat|stormwater model/i.test(n) ? '#3f8fd2' : '#c28a2c';
+  function classify(A, sc) {                                  // sets A.classes [{ label, color }] and pg.c (class index, -1 = not shown) on every polygon
+    const fields = A.data.fields, pick = (re) => fields.find(f => re.test(f)); let f, scheme = sc?.scheme;
+    if (scheme !== 'one' && (f = (sc?.by && pick(new RegExp(sc.by, 'i'))) || (scheme === 'luc' || !scheme ? ['nzcu', 'lcorrclass', 'luc1c', 'lucclass', 'luc_class', 'lcorr', 'luc'].map(n => fields.find(x => x.toLowerCase() === n)).find(Boolean) : null)) && (scheme === 'luc' || !sc?.scheme)) {
+      const present = new Set(); for (const pg of A.data.polys) { pg.c = lucClass(pg.props[f]) - 1; if (pg.c >= 0) present.add(pg.c); }
+      if (present.size) { A.field = f; A.classes = LUC_COL.map((c, i) => present.has(i) ? { label: `LUC class ${i + 1}`, color: c, i } : null).filter(Boolean); for (const pg of A.data.polys) pg.col = pg.c >= 0 ? LUC_COL[pg.c] : null; return; } }
+    if (scheme === 'cat' && (f = pick(new RegExp(sc.by || '.', 'i')))) { const count = new Map(); for (const pg of A.data.polys) { const v = String(pg.props[f] ?? '').trim() || 'Not stated'; pg.v = v; count.set(v, (count.get(v) || 0) + 1); }
+      const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, CAT_COL.length - 1).map(x => x[0]); A.field = f; A.classes = top.map((v, i) => ({ label: v, color: CAT_COL[i] })); if (count.size > top.length) A.classes.push({ label: 'Other', color: '#9a9a9a' });
+      for (const pg of A.data.polys) { const i = top.indexOf(pg.v); pg.col = A.classes[i < 0 ? A.classes.length - 1 : i].color; } return; }
+    A.classes = null; for (const pg of A.data.polys) pg.col = null;
+  }
+  function drapeArea(A) {
+    if (A.obj) { A.obj.removeFromParent(); A.obj.geometry.dispose(); A.obj.material.map.dispose(); A.obj.material.dispose(); }
+    const b = sceneBoxNZTM(), bw = b[2] - b[0], bh = b[3] - b[1], px = Math.min(4, Math.max(0.5, Math.max(bw, bh) / 2048)), cw = Math.max(2, Math.round(bw / px)), ch = Math.max(2, Math.round(bh / px));
+    const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const g = cv.getContext('2d'); g.lineJoin = 'round';
+    for (const pg of A.data.polys) { const col = pg.col || (A.classes ? null : A.color); if (!col) continue; g.beginPath();
+      for (const r of pg.rings) { r.forEach((q, i) => { const x = (q[0] - b[0]) / px, y = ch - (q[1] - b[1]) / px; if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); }
+      g.globalAlpha = 0.55; g.fillStyle = col; g.fill('evenodd'); g.globalAlpha = 0.95; g.strokeStyle = col; g.lineWidth = Math.max(1.5, 1.2 / px); g.stroke(); }
+    const n = Math.min(220, Math.max(2, Math.round(Math.max(bw, bh) / 4))), w2 = Math.max(2, Math.round(n * bw / Math.max(bw, bh))) + 1, h2 = Math.max(2, Math.round(n * bh / Math.max(bw, bh))) + 1, pos = new Float32Array(w2 * h2 * 3), uv = new Float32Array(w2 * h2 * 2); let zl = 0;
+    for (let i = 0; i < h2; i++) for (let j = 0; j < w2; j++) { const k = i * w2 + j, u = j / (w2 - 1), v = i / (h2 - 1), e = b[0] + u * bw, nn = b[1] + v * bh; let z = S.terrain ? terrainAt(S.terrain, e - S.origin[0], nn - S.origin[1]) : C.groundAt(e - S.origin[0], -(nn - S.origin[1])); if (z == null || z !== z) z = zl; zl = z;
+      pos[k * 3] = e - S.origin[0]; pos[k * 3 + 1] = z + 0.12; pos[k * 3 + 2] = -(nn - S.origin[1]); uv[k * 2] = u; uv[k * 2 + 1] = v; }
+    const idx = new Uint32Array((w2 - 1) * (h2 - 1) * 6); let q = 0; for (let i = 0; i < h2 - 1; i++) for (let j = 0; j < w2 - 1; j++) { const a = i * w2 + j; idx[q++] = a; idx[q++] = a + 1; idx[q++] = a + w2 + 1; idx[q++] = a; idx[q++] = a + w2 + 1; idx[q++] = a + w2; }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: A.opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+    mesh.raycast = () => {}; mesh.renderOrder = 4; mesh.frustumCulled = false; mesh.visible = A.visible; A.obj = mesh; world.add(mesh);
+  }
+  function addArea(name, data, sc, quiet) {
+    if (!S.meta) return toast('Load a context first, then add the layer.', 6000);
+    const id = sc ? srcId(sc) : null, old = id && S.areas.find(a => a.src === id); if (old) { old.obj?.removeFromParent(); S.areas.splice(S.areas.indexOf(old), 1); }
+    const clean = name.replace(/\.(geojson|json|shp)$/i, '').replace(/[_]+/g, ' '), A = { name: clean, src: id, color: areaColour(clean), opacity: 1, visible: !(sc && sc.off && quiet), data, credit: sc?.credit || '' };
+    classify(A, sc); S.areas.push(A); drapeArea(A); renderAreas(); C.renderKey(); dirty(); if (quiet) return;
+    tab('water'); toast(`${clean}: ${data.polys.length.toLocaleString('en-NZ')} area${data.polys.length === 1 ? '' : 's'} inside the model${A.classes ? ', coloured by ' + A.field : ''}. Check the source for the current version before relying on it.`, 9000);
+  }
+  function renderAreas() {
+    const box = $('arList'); box.replaceChildren(); $('arNone').hidden = !!S.areas.length;
+    for (const A of S.areas) { const v = el('input', { type: 'checkbox', checked: A.visible }); v.onchange = () => { A.visible = v.checked; A.obj.visible = v.checked; C.renderKey(); dirty(); };
+      const c = el('input', { type: 'color', value: A.color, title: A.classes ? 'Coloured by class' : 'Colour' }); c.disabled = !!A.classes; c.oninput = () => { A.color = c.value; drapeArea(A); C.renderKey(); dirty(); };
+      const nm = el('input', { type: 'text', value: A.name, style: 'flex:1;border:none;background:none;padding:0' }); nm.onchange = () => { A.name = nm.value; C.renderKey(); };
+      const o = el('input', { type: 'range', min: 0.2, max: 1, step: 0.1, value: A.opacity, title: 'Strength', style: 'width:54px;flex:none' }); o.oninput = () => { A.opacity = +o.value; A.obj.material.opacity = A.opacity; dirty(); };
+      const x = el('button', { className: 'x', textContent: '×' }); x.onclick = () => { A.obj.removeFromParent(); S.areas.splice(S.areas.indexOf(A), 1); renderAreas(); C.renderKey(); dirty(); };
+      box.append(el('div', { className: 'layer' }, v, c, nm, o, x)); }
+  }
+  // One ArcGIS layer, cut to the model's area. quiet: say nothing when the layer is empty here or cannot be reached.
+  const KKEY = 'lazviewer.apiKeys', loadKeys = () => { try { return JSON.parse(localStorage.getItem(KKEY) || '{}'); } catch { return {}; } };
+  const srcId = (sc) => sc.kx ? `kx:${sc.kx[0]}/${sc.kx[1]}` : sc.url;
+  // One layer, cut to the model's area. sc: { name, url } (ArcGIS) or { name, kx: [host, layer id] } (Koordinates, needs a key).
+  async function fetchLayer(sc, quiet) {
+    const b = sceneBoxNZTM(), d = await C.desktopApi(), get = async (u, tag) => { if (d) { const tmp = (await d.os.tmpdir()).replace(/\\/g, '/') + `/lazviewer_net_${tag}.json`; await C.curlTo(d, u, tmp); return JSON.parse(await d.fs.readFile(tmp, 'utf8')); } return (await fetch(u)).json(); };
+    let data, title = sc.name;
+    if (sc.kx) {
+      const key = loadKeys()[sc.kx[0]]; if (!key) { const e = new Error(`needs an API key for ${sc.kx[0]}`); e.needKey = sc.kx[0]; throw e; }
+      const sw = C.nztmToLatLon(b[0], b[1]), ne = C.nztmToLatLon(b[2], b[3]);
+      const j = await get(`https://${sc.kx[0]}/services;key=${encodeURIComponent(key)}/wfs?service=WFS&version=2.0.0&request=GetFeature&typeNames=layer-${sc.kx[1]}&outputFormat=json&srsName=EPSG:2193&bbox=${sw.lat.toFixed(6)},${sw.lon.toFixed(6)},${ne.lat.toFixed(6)},${ne.lon.toFixed(6)},urn:ogc:def:crs:EPSG::4326`, 'kx');
+      if (!Array.isArray(j.features)) throw new Error('the data service did not return features (check the API key)');
+      data = parseLineJson(j); const m = 150, inb = (p) => p[0] > b[0] - m && p[0] < b[2] + m && p[1] > b[1] - m && p[1] < b[3] + m;      // keep to the area even if the service ignored the box
+      data.lines = data.lines.filter(l => l.some(inb)); data.points = data.points.filter(inb); data.polys = data.polys.filter(pg => { let x0 = 1e12, y0 = 1e12, x1 = -1e12, y1 = -1e12; for (const r of pg.rings) for (const q of r) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; } return x1 > b[0] && x0 < b[2] && y1 > b[1] && y0 < b[3]; });
+    } else {
+      let url = sc.url.trim().replace(/\?.*$/, '').replace(/\/+$/, ''); if (!/\/\d+$/.test(url)) url += '/0'; title = title || (url.split('/').slice(-3, -2)[0] || 'Network').replace(/_/g, ' ');
+      const q = (off) => `${url}/query?where=1%3D1&geometry=${b.map(v => v.toFixed(0)).join('%2C')}&geometryType=esriGeometryEnvelope&inSR=2193&spatialRel=esriSpatialRelIntersects&outFields=*&outSR=2193&f=json&resultOffset=${off}&resultRecordCount=2000`, feats = [];
+      for (let off = 0; off < 40000; off += 2000) { const j = await get(q(off), off); if (j.error) throw new Error(j.error.message || 'the service returned an error'); feats.push(...(j.features || [])); if (!j.exceededTransferLimit || !(j.features || []).length) break; }
+      data = parseLineJson({ features: feats });
+    }
+    if (data.polys.length && !data.lines.length) { addArea(title, data, sc, quiet); return data.polys.length; }
+    const n = data.lines.length + data.points.length; if (!n) { if (!quiet) toast('That layer has nothing inside this area.', 7000); return 0; }
+    const id = srcId(sc), old = S.nets.find(x => x.src === id); if (old) { old.obj.removeFromParent(); S.nets.splice(S.nets.indexOf(old), 1); }
+    addNetwork(title, data, quiet); const N = S.nets[S.nets.length - 1]; if (N) N.src = id; return n;
+  }
+  // Saved layers: the built-in list plus the ones this user has added. All are tried each time data is fetched for an area.
+  const SKEY = 'lazviewer.networkSources', loadMine = () => { try { return JSON.parse(localStorage.getItem(SKEY) || '[]'); } catch { return []; } }, saveMine = (a) => { try { localStorage.setItem(SKEY, JSON.stringify(a)); } catch { /* storage unavailable */ } };
+  const allSources = () => { const mine = loadMine(); return [...mine.map(m => ({ ...m, mine: true })), ...NETWORK_SOURCES.filter(n => !mine.some(m => srcId(m) === srcId(n)))]; };
+  const covers = (sc) => { if (!sc.ll) return true; const b = sceneBoxNZTM(), a = C.nztmToLatLon(b[0], b[1]), c = C.nztmToLatLon(b[2], b[3]); return c.lon > sc.ll[0] && a.lon < sc.ll[2] && c.lat > sc.ll[1] && a.lat < sc.ll[3]; };
+  function renderSources() {
+    const box = $('nwSaved'); box.replaceChildren(); const src = allSources(); $('nwSavedN').textContent = `${src.length} saved`;
+    for (const sc of src) { const x = el('button', { className: 'x', textContent: '×', title: sc.mine ? 'Forget this layer' : 'Built in' }); x.disabled = !sc.mine; x.style.visibility = sc.mine ? '' : 'hidden'; x.onclick = () => { saveMine(loadMine().filter(m => srcId(m) !== srcId(sc))); renderSources(); };
+      box.append(el('div', { className: 'rrow' }, el('span', { textContent: sc.name + (sc.kx ? ' (key)' : ''), title: srcId(sc) }), x)); }
+    const keys = loadKeys(), hosts = [...new Set(allSources().filter(x => x.kx).map(x => x.kx[0]))], kb = $('nwKeys'); kb.replaceChildren();
+    for (const h of hosts) { const inp = el('input', { type: 'password', value: keys[h] || '', placeholder: 'API key', style: 'flex:1' }); inp.onchange = () => { const k = loadKeys(); if (inp.value.trim()) k[h] = inp.value.trim(); else delete k[h]; try { localStorage.setItem(KKEY, JSON.stringify(k)); } catch { /* storage unavailable */ } };
+      kb.append(el('div', { className: 'row' }, el('span', { className: 'note', textContent: h, style: 'flex:1;white-space:normal' }), inp)); }
+  }
+  async function fetchSavedNetworks(report = true) {
+    if (!$('nwAuto').checked || !S.meta) return; const got = [], failed = [], keys = new Set(), todo = allSources().filter(covers);
+    for (const sc of todo) { await busy(`Checking saved council and land layers… ${sc.name}`); try { const n = await fetchLayer(sc, true); if (n) got.push(sc.name); } catch (e) { if (e.needKey) keys.add(e.needKey); else failed.push(sc.name); } }
+    await busy(''); const res = { got, failed, needKey: [...keys] }; { const hid = S.areas.filter(a => !a.visible && a.src).map(a => a.name); if (report && hid.length) setTimeout(() => toast(`Also fetched but switched off: ${hid.join(', ')}. Turn them on in the Water tab.`, 9000), 13500); }
+    if (report && (got.length || failed.length || keys.size)) toast(`${got.length ? 'Network layers added: ' + got.join(', ') + '. Positions are indicative.' : 'No saved network layers have anything in this area.'}${failed.length ? ' Could not reach: ' + failed.join(', ') + '.' : ''}${keys.size ? ' Add your API key for ' + [...keys].join(', ') + ' (Water tab, Saved layers) to get its layers.' : ''}`, 13000);
+    return res;
+  }
   $('nwGet').onclick = async () => {
     if (!S.meta) return toast('Load a context first.', 5000);
-    let url = $('nwUrl').value.trim().replace(/\?.*$/, '').replace(/\/+$/, ''); if (!/^https:\/\/.+\/(FeatureServer|MapServer)(\/\d+)?$/i.test(url)) return toast('Paste the address of an ArcGIS layer, ending in /FeatureServer/0 (or another layer number).', 8000);
-    if (!/\/\d+$/.test(url)) url += '/0';
-    const b = sceneBoxNZTM(), q = (off) => `${url}/query?where=1%3D1&geometry=${b.map(v => v.toFixed(0)).join('%2C')}&geometryType=esriGeometryEnvelope&inSR=2193&spatialRel=esriSpatialRelIntersects&outFields=*&outSR=2193&f=json&resultOffset=${off}&resultRecordCount=2000`;
-    try { await busy('Downloading the network layer…'); const feats = [], d = await C.desktopApi(); let title = url.split('/').slice(-3, -2)[0] || 'Network';
-      for (let off = 0; off < 40000; off += 2000) { let j;
-        if (d) { const tmp = (await d.os.tmpdir()).replace(/\\/g, '/') + `/lazviewer_net_${off}.json`; await C.curlTo(d, q(off), tmp); j = JSON.parse(await d.fs.readFile(tmp, 'utf8')); } else j = await (await fetch(q(off))).json();
-        if (j.error) throw new Error(j.error.message || 'the service returned an error'); feats.push(...(j.features || [])); if (!j.exceededTransferLimit || !(j.features || []).length) break; }
-      if (!feats.length) return toast('That layer has nothing inside this area.', 7000);
-      addNetwork(title.replace(/_/g, ' '), parseLineJson({ features: feats })); $('nwUrl').value = '';
-    } catch (e) { toast('Could not download that layer' + (e.message ? ': ' + e.message : '') + '. In the browser version, download the layer as GeoJSON and drop the file in instead.', 11000); } finally { await busy(''); }
+    const raw = $('nwUrl').value.trim(), kx = raw.match(/^https:\/\/([^/]+)\/layer\/(\d+)/i), url = raw.replace(/\?.*$/, '').replace(/\/+$/, '');
+    if (!kx && !/^https:\/\/.+\/(FeatureServer|MapServer)(\/\d+)?$/i.test(url)) return toast('Paste the address of an ArcGIS layer (ending in /FeatureServer/0 or another layer number), or of a layer page on a council data service (…/layer/12345-name/).', 9000);
+    const nm = $('nwName').value.trim(), sc = kx ? { name: nm || `Layer ${kx[2]}`, kx: [kx[1], +kx[2]] } : { name: nm || null, url: /\/\d+$/.test(url) ? url : url + '/0' };
+    try { await busy('Downloading the network layer…'); const n = await fetchLayer(sc, false);
+      if ($('nwKeep').checked && (n || kx)) { const mine = loadMine().filter(m => srcId(m) !== srcId(sc)); mine.push({ ...sc, name: sc.name || S.nets[S.nets.length - 1].name }); saveMine(mine); renderSources(); }
+      if (n) { $('nwUrl').value = ''; $('nwName').value = ''; }
+    } catch (e) { if (e.needKey) { if ($('nwKeep').checked) { const mine = loadMine().filter(m => srcId(m) !== srcId(sc)); mine.push(sc); saveMine(mine); renderSources(); } document.querySelector('#nwSaved').closest('details').open = true; toast(`That data service needs your API key. Enter it under Saved layers for ${e.needKey}, then use "Check saved layers".`, 11000); }
+      else toast('Could not download that layer' + (e.message ? ': ' + e.message : '') + '. In the browser version, download the layer as GeoJSON and drop the file in instead.', 11000); } finally { await busy(''); }
   };
+  $('nwNow').onclick = () => fetchSavedNetworks(true).then(r => { if (r && !r.got.length && !r.failed.length && !r.needKey.length) toast('No saved network layers have anything in this area.', 6000); });
+  renderSources(); renderAreas();
+
+  // ================================================================ update check (desktop app only)
+  // Asks GitHub for the newest published release and compares it with this copy. Says nothing if it cannot tell.
+  (async () => { try { const d = window.lazDesktop; if (!d || !d.version) return; const mine = await d.version(), r = await fetch('https://api.github.com/repos/ce-squared/SW_DataTranslator/releases/latest', { headers: { Accept: 'application/vnd.github+json' } }); if (!r.ok) return;
+    const j = await r.json(), tag = String(j.tag_name || '').replace(/^v/i, ''), num = (v) => v.split(/[.-]/).slice(0, 3).map(x => parseInt(x, 10) || 0), a = num(tag), b = num(mine); if (!tag) return;
+    const newer = a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]; if (!newer) return;
+    const bar = $('upd'); $('updText').textContent = `LAZ Viewer ${tag} is available (you have ${mine}).`; $('updGet').href = /^https:\/\/github\.com\//.test(j.html_url || '') ? j.html_url : 'https://github.com/ce-squared/SW_DataTranslator/releases/latest'; $('updX').onclick = () => { bar.hidden = true; }; bar.hidden = false; } catch { /* offline, private repo or no release yet */ } })();
 
   // ================================================================ key, time stamp, day bar, watermark
   S.extraKey = () => {
     const out = [], set = cur();
-    for (const N of S.nets) if (N.visible) out.push({ label: `${N.name} (council data, indicative position)`, color: N.color, line: true });
+    { const seen = new Set(), kind = (n) => /storm|drain/i.test(n) ? 'Stormwater network' : /waste|sewer/i.test(n) ? 'Wastewater network' : /water/i.test(n) ? 'Water supply network' : n;      // fetched council layers share one key line per network
+      for (const N of S.nets) if (N.visible) { const label = `${N.src ? kind(N.name) : N.name} (council data, indicative position)`, k = label + N.color; if (!seen.has(k)) { seen.add(k); out.push({ label, color: N.color, line: true }); } } }
+    for (const A of S.areas) if (A.visible) { if (A.classes) A.classes.forEach(c => out.push({ label: `${c.label} (${A.name})`, color: c.color })); else out.push({ label: A.name, color: A.color }); }
     if (set && set.visible !== false) { const tag = set.indicative ? ' (indicative)' : '';
       if (S.flood.mode === 'vel') VEL.forEach(c => out.push({ label: `Velocity ${c[2]}${tag}`, color: c[1] }));
       else { DEPTH.forEach((c, i) => { if (set.kind === 'paths' && i === 0) return; out.push({ label: `${set.kind === 'paths' ? 'Ponding' : 'Depth'} ${c[2]}${tag}`, color: c[1] }); });
@@ -270,6 +373,7 @@ export function installExtras(C) {
   S.overlay = (g, w, h) => {                                  // burned into every exported image and video frame
     const fs = Math.round(h * 0.02), info = S.stampOn ? stampInfo() : null; if (info) drawStamp(g, Math.round(h * 0.022), Math.round(h * 0.022), fs, info);
     if (indicativeOn()) { const t = 'INDICATIVE ONLY · not a hydraulic model · no pipes, culverts or soakage'; g.font = `700 ${Math.round(h * 0.019)}px system-ui, sans-serif`; const tw = g.measureText(t).width, bx = (w - tw) / 2 - fs, by = h - Math.round(h * 0.06); g.fillStyle = 'rgba(159,22,41,0.92)'; g.fillRect(bx, by, tw + fs * 2, fs * 1.9); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(t, bx + fs, by + fs * 0.98); }
+    { const av = S.areas.filter(a => a.visible); if (av.length) { const cr = [...new Set(av.map(a => a.credit).filter(Boolean))].join('; '); g.font = `400 ${Math.round(h * 0.012)}px system-ui, sans-serif`; g.fillStyle = '#41454b'; g.textBaseline = 'bottom'; g.textAlign = 'left'; g.fillText(`Mapped areas are copies of published layers${cr ? ' (' + cr + ')' : ''}; confirm the current version at the source.`, Math.round(h * 0.022), h - Math.round(h * (S.nets.some(n => n.visible) ? 0.03 : 0.012))); } }
     if (S.nets.some(n => n.visible)) { g.font = `400 ${Math.round(h * 0.012)}px system-ui, sans-serif`; g.fillStyle = '#41454b'; g.textBaseline = 'bottom'; g.textAlign = 'left'; g.fillText('Pipe networks derived from council asset data; not the authoritative source. Positions indicative, shown at the ground surface.', Math.round(h * 0.022), h - Math.round(h * 0.012)); }
   };
   let sig = '';
@@ -354,7 +458,7 @@ export function installExtras(C) {
   };
 
   // ================================================================ context changes, tabs, desktop menu
-  S.onContext = () => { for (const s of S.flood.sets) buildMesh(s); applyFlood(); S.nets.forEach(drapeNet); renderNets(); };
+  S.onContext = () => { for (const s of S.flood.sets) buildMesh(s); applyFlood(); S.nets.forEach(drapeNet); renderNets(); S.areas.forEach(drapeArea); renderAreas(); };
   function tab(name) { const b = document.querySelector(`[data-tabbtn="${name}"]`); if (b && !b.classList.contains('on')) b.click(); }
   if (window.lazDesktop) {
     document.body.classList.add('desktop');
@@ -365,5 +469,5 @@ export function installExtras(C) {
     });
   }
   renderFloodUI();
-  return { takeFiles, afterFiles, importFlood, addNetwork, applyFlood, exportSequence, composeFrame, openStudy, studyCfg, parseLineJson, stampInfo, tab };
+  return { fetchLayer, fetchSavedNetworks, takeFiles, afterFiles, importFlood, addNetwork, addArea, applyFlood, exportSequence, composeFrame, openStudy, studyCfg, parseLineJson, stampInfo, tab };
 }

@@ -43,7 +43,9 @@ export const linzQuery = (base, b, offset) => `${base}?where=1%3D1&geometry=${b.
 export const linzGeojsonLink = (base, b) => `${base}?where=1%3D1&geometry=${b.map(v => v.toFixed(1)).join('%2C')}&geometryType=esriGeometryEnvelope&inSR=2193&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson`;
 
 // OpenStreetMap buildings for the box, via the public Overpass API (lat/lon; the viewer converts to NZTM)
-export function overpassUrl(b) {
+// Public Overpass servers, tried in order. They refuse requests without an identifying User-Agent (the desktop app sends one).
+export const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+export function overpassUrl(b, base = OVERPASS[0]) {
   const w = bboxWgs(b), q = `[out:json][timeout:60];(way["building"](${w[1].toFixed(6)},${w[0].toFixed(6)},${w[3].toFixed(6)},${w[2].toFixed(6)});relation["building"](${w[1].toFixed(6)},${w[0].toFixed(6)},${w[3].toFixed(6)},${w[2].toFixed(6)}););out geom;`;
-  return 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q);
+  return base + '?data=' + encodeURIComponent(q);
 }

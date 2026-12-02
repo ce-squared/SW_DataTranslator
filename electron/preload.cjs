@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('lazDesktop', {
     exists: (p) => ipcRenderer.invoke('fs:exists', p),
   },
   os: { tmpdir: () => ipcRenderer.invoke('os:tmpdir'), homedir: () => ipcRenderer.invoke('os:homedir'), platform: () => ipcRenderer.invoke('os:platform') },
+  version: () => ipcRenderer.invoke('app:version'),
   download: (url, p) => ipcRenderer.invoke('download', url, p),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, cmd, payload) => cb(cmd, payload)),
 });

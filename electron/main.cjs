@@ -4,6 +4,8 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell, net } = require('elect
 const path = require('path'), fs = require('fs'), fsp = fs.promises, os = require('os');
 
 let win = null;
+// Some public data services (OpenStreetMap's Overpass in particular) refuse requests that do not say which app is asking.
+const UA = `LAZ-Viewer/${app.getVersion()} (Studio Wainui desktop app)`;
 const DATA = path.join(os.homedir(), 'LAZ Viewer');
 // The page may only touch files inside ~/LAZ Viewer and the temp folder.
 function safe(p) {
@@ -67,6 +69,7 @@ ipcMain.handle('fs:exists', async (_e, p) => { try { await fsp.access(safe(p)); 
 ipcMain.handle('os:tmpdir', () => os.tmpdir());
 ipcMain.handle('os:homedir', () => os.homedir());
 ipcMain.handle('os:platform', () => process.platform);
+ipcMain.handle('app:version', () => app.getVersion());
 // Downloads run here, not in the page, so they are not blocked by browser cross-origin rules and can stream to disk.
 ipcMain.handle('download', async (_e, url, p) => {
   if (!/^https:\/\//i.test(url)) throw new Error('Only https downloads are allowed.');
@@ -74,7 +77,7 @@ ipcMain.handle('download', async (_e, url, p) => {
   let last = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await net.fetch(url, { redirect: 'follow' }); if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      const res = await net.fetch(url, { redirect: 'follow', headers: { 'User-Agent': UA, 'Accept': '*/*' } }); if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
       const out = fs.createWriteStream(tmp), reader = res.body.getReader();
       for (;;) { const { done, value } = await reader.read(); if (done) break; if (!out.write(Buffer.from(value))) await new Promise(r => out.once('drain', r)); }
       await new Promise((r, j) => { out.on('error', j); out.end(r); });

@@ -35,6 +35,7 @@ export const DEFAULTS = {
   verandahMinDepth: 1.0, verandahMaxDepth: 6.5, verandahMaxDepthNoTitles: 4.5,   // m  with titles / LiDAR only (rear lean-tos read as canopies beyond 4.5 m)   // m  limits on the regularised verandah depth
   parapetCap: 2.5,    // m  ...and no more than this
   parapetMax: 3.0,    // m  'vegetation' returns on a building and less than this above its roof are parapets / roof structures
+  planarVeg: true, planarVegRms: 0.10, planarVegMin: 3,   // 'vegetation' lying in one flat sheet (RMS m) over this many m2 is a roof
   treePatchMin: 8,    // m2 of a vegetation patch lying clear of buildings before the whole patch counts as a tree
   parapetFlatDeg: 12, // deg  roofs steeper than this need stronger evidence before a level parapet is drawn
   vegMinH: 2.0,       // m  vegetation returns lower than this are ignored (parked cars, shrubs)
@@ -480,7 +481,7 @@ function regulariseFootprints(m, W, H, cell, minIoU) {
 
 // ---------------------------------------------------------------- main
 export async function buildClay(pts, opts = {}, progress = async () => {}) {
-  const P = { ...DEFAULTS, ...opts, outlines: undefined, titles: undefined, osm: undefined }, cell = P.cell, report = {}; const { x, y, z, cls, n } = pts;
+  const P = { ...DEFAULTS, ...opts, outlines: undefined, titles: undefined, osm: undefined }, cell = P.cell, report = {}; const { x, y, z, n } = pts; let cls = pts.cls;
   report.points_in = n; const cc = {}; for (let k = 0; k < n; k++) cc[cls[k]] = (cc[cls[k]] || 0) + 1; report.classes = cc;
   report.noise_classified = (cc[7] || 0) + (cc[18] || 0);
   if (!cc[2]) throw new Error('No ground-classified points (class 2) in this file, so there is nothing to build the terrain from.');
@@ -497,6 +498,30 @@ export async function buildClay(pts, opts = {}, progress = async () => {}) {
   const dem = medianFilter(pyramidFill(dsum, known, W, H), W, H, 1);
   let hNoise = 0; for (let k = 0; k < n; k++) { const c = cellOf[k]; if (c < 0) continue; const hg = z[k] - dem[c]; if (hg > P.maxHag || hg < -2) { cellOf[k] = -1; hNoise++; } }
   report.noise_height_filter = hNoise;
+  // Roofs classed as vegetation. Foliage scatters the laser through a depth of leaves; a roof returns one flat sheet.
+  // Around every 1 m cell, the vegetation returns 2 m or more above ground in the 3 m x 3 m around it are fitted with a
+  // plane. Ten or more returns lying within planarVegRms (0.10 m) of that plane, with few multiple returns, is a roof
+  // surface. Patches of planarVegMin (3 m2) or more are reclassified as building before anything else is built.
+  if (P.planarVeg) {
+    const f = Math.max(1, Math.round(1 / cell)), w1 = Math.ceil(W / f), h1 = Math.ceil(H / f), n1 = w1 * h1, start = new Int32Array(n1 + 1), q1 = new Int32Array(n).fill(-1);
+    for (let k = 0; k < n; k++) { const c = cellOf[k], cl = cls[k]; if (c < 0 || (cl !== 3 && cl !== 4 && cl !== 5) || z[k] - dem[c] < 2) continue; const i = (c / W) | 0, j = c - i * W, q = ((i / f) | 0) * w1 + ((j / f) | 0); q1[k] = q; start[q + 1]++; }
+    for (let q = 0; q < n1; q++) start[q + 1] += start[q];
+    const fill = Int32Array.from(start.subarray(0, n1)), list = new Int32Array(start[n1]); for (let k = 0; k < n; k++) if (q1[k] >= 0) list[fill[q1[k]]++] = k;
+    const flat = new Uint8Array(n1), pa = new Float32Array(n1), pb = new Float32Array(n1), pc = new Float32Array(n1), nr = pts.nret;
+    for (let i = 0; i < h1; i++) for (let j = 0; j < w1; j++) {
+      const q = i * w1 + j; if (start[q + 1] === start[q]) continue; let m = 0, multi = 0, sx = 0, sy = 0, sz = 0, sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0; const cx = (j + 0.5) * f * cell, cy = (i + 0.5) * f * cell;
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= h1 || jj >= w1) continue; const r = ii * w1 + jj; for (let t = start[r]; t < start[r + 1]; t++) { const k = list[t], X = x[k] - cx, Y = y[k] - cy, Z = z[k]; m++; if (nr && nr[k] > 1) multi++; sx += X; sy += Y; sz += Z; sxx += X * X; sxy += X * Y; syy += Y * Y; sxz += X * Z; syz += Y * Z; } }
+      if (m < 10 || multi > 0.15 * m) continue; const pl = solvePlane({ n: m, x: sx, y: sy, z: sz, xx: sxx, xy: sxy, yy: syy, xz: sxz, yz: syz }); if (!pl || Math.hypot(pl[0], pl[1]) > 1.2) continue;
+      let e2 = 0; for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= h1 || jj >= w1) continue; const r = ii * w1 + jj; for (let t = start[r]; t < start[r + 1]; t++) { const k = list[t], d = pl[0] * (x[k] - cx) + pl[1] * (y[k] - cy) + pl[2] - z[k]; e2 += d * d; } }
+      if (Math.sqrt(e2 / m) <= P.planarVegRms) { flat[q] = 1; pa[q] = pl[0]; pb[q] = pl[1]; pc[q] = pl[2]; }
+    }
+    const lab = new Int32Array(n1), size = [0], stack = []; let nl = 0;
+    for (let q0 = 0; q0 < n1; q0++) { if (!flat[q0] || lab[q0]) continue; lab[q0] = ++nl; size.push(0); stack.push(q0); while (stack.length) { const q = stack.pop(), i = (q / w1) | 0, j = q - i * w1; size[nl]++; for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= h1 || jj >= w1) continue; const r = ii * w1 + jj; if (flat[r] && !lab[r]) { lab[r] = nl; stack.push(r); } } } }
+    let moved = 0, m2 = 0; const c2 = Uint8Array.from(cls), need = P.planarVegMin / (f * cell * f * cell);
+    for (let q = 0; q < n1; q++) if (flat[q] && size[lab[q]] >= need) { m2++; const i = (q / w1) | 0, j = q - i * w1, cx = (j + 0.5) * f * cell, cy = (i + 0.5) * f * cell; for (let t = start[q]; t < start[q + 1]; t++) { const k = list[t]; if (Math.abs(pa[q] * (x[k] - cx) + pb[q] * (y[k] - cy) + pc[q] - z[k]) < 0.3) { c2[k] = 6; moved++; } } }
+    cls = c2; report.vegetation_reclassified_as_roof_points = moved; report.vegetation_reclassified_as_roof_m2 = Math.round(m2 * f * cell * f * cell);
+    if (P.debug) report._flat = Array.from(flat, (v, q) => v && size[lab[q]] >= need ? 1 : 0), report._flatW = w1;
+  }
   const M = { ground: new MB(), roofs: new MB(), walls: new MB(), canopy: new MB(), trunks: new MB() };
   { const s = Math.max(1, Math.round(P.groundMesh / cell)), w2 = Math.ceil(W / s), h2 = Math.ceil(H / s), g = M.ground;
     for (let i = 0; i < h2; i++) for (let j = 0; j < w2; j++) g.v((j * s + 0.5) * cell, (i * s + 0.5) * cell, dem[Math.min(H - 1, i * s) * W + Math.min(W - 1, j * s)]);

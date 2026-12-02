@@ -221,9 +221,19 @@
     <p class="hint">Uses the current view. The time stamp and bar follow the flood layer while it is shown.</p>
   </section>
   <section data-tab="water" class="tabhide">
+    <h2>Hazard and land layers</h2>
+    <div id="arList"></div>
+    <p class="hint" id="arNone">None in this model yet. Flood hazard areas, land use capability (LUC) and soil layers come in with "Get data for an area" where a saved layer covers the site, or paste a layer address under Pipes and services below.</p>
+    <p class="hint">These are copies of published council and Manaaki Whenua layers, cut to the model. District plan layers are named by plan version: check the ePlan for what has legal effect. LUC and soil mapping is regional scale (about 1:50,000) and is not a site survey.</p>
+  </section>
+  <section data-tab="water" class="tabhide">
     <h2>Pipes and services</h2>
     <div class="row"><button id="nwAdd" style="flex:1">Add network file…</button><input id="nwFile" type="file" multiple hidden accept=".geojson,.json,.shp,.zip"></div>
-    <div class="row"><input id="nwUrl" type="text" placeholder="ArcGIS layer address …/FeatureServer/0" style="flex:1"><button id="nwGet">Get</button></div>
+    <div class="row"><input id="nwUrl" type="text" placeholder="Layer address: …/FeatureServer/0 or …/layer/12345" style="flex:1"><button id="nwGet">Get</button></div>
+    <div class="row"><input id="nwName" type="text" placeholder="Name, e.g. Waipā stormwater pipes" style="flex:1"><label class="ck" style="flex:none"><input type="checkbox" id="nwKeep" checked> Save</label></div>
+    <div class="row"><label class="ck"><input type="checkbox" id="nwAuto" checked> Fetch saved layers with "Get data for an area"</label></div>
+    <details><summary>Saved layers (<span id="nwSavedN"></span>)</summary><div id="nwSaved" style="max-height:180px;overflow:auto"></div><div id="nwKeys"></div><div class="row"><button id="nwNow" style="flex:1">Check saved layers for this area now</button></div>
+      <p class="hint">Each saved layer is asked for whatever falls inside the model; other districts are skipped. Layers marked (key) come from a council data service that needs your own free API key: sign in on that site, create a key, and paste it here. It is kept on this computer only.</p></details>
     <div id="nwList"></div>
     <div class="row"><label>Height</label><input id="nwOff" type="number" value="0.3" step="0.1" title="Metres above (+) or below (−) the ground surface"><span class="note">m</span><label style="width:auto">Width</label><input id="nwW" type="number" value="0.8" step="0.1" min="0.1"><span class="note">m</span></div>
     <p class="hint">Lines and points as GeoJSON or shapefile, or the address of a council ArcGIS layer (downloads the part inside the model). Council layers are listed on the <a href="https://data-waikatolass.opendata.arcgis.com/" target="_blank" rel="noopener">Waikato Data Portal</a>. Drawn on the ground surface: asset positions can be several metres out and depths are not modelled.</p>
@@ -251,6 +261,7 @@
   <div id="coords"></div>
   <div id="key" hidden></div>
   <div id="stamp" hidden><canvas id="stampCv" width="640" height="130"></canvas></div>
+  <div id="upd" hidden style="position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:#fff;border:1px solid #c9c7c0;border-radius:6px;padding:7px 10px;font-size:12.5px;display:flex;gap:10px;align-items:center;box-shadow:0 2px 10px rgba(0,0,0,.15);z-index:30"><span id="updText"></span><a id="updGet" target="_blank" rel="noopener" style="font-weight:600">Download</a><button id="updX" class="x">×</button></div>
   <div id="wmark" hidden>INDICATIVE ONLY · not a hydraulic model</div>
   <div id="toast" hidden></div>
   <div id="busy" hidden><div id="busyMsg"></div></div>

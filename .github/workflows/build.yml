@@ -1,9 +1,13 @@
 name: Build desktop apps
-# Builds the Mac (.dmg) and Windows (.exe) installers. Run it from the Actions tab, or push a tag like v0.2.0.
+# Builds the Mac (.dmg) and Windows (.exe) installers. Run it from the Actions tab to get test builds, or push a tag
+# like v0.3.0 to publish a release: the installers are attached to it and the app's update check will find it.
+# The tag must match the version in package.json.
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+permissions:
+  contents: write
 jobs:
   build:
     strategy:
@@ -28,3 +32,11 @@ jobs:
             release/*.dmg
             release/*.exe
           if-no-files-found: error
+      - name: Publish release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.dmg
+            release/*.exe
+          generate_release_notes: true

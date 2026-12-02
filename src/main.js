@@ -9,7 +9,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { createLazPerf } from 'laz-perf';
 import lazWasm from '../node_modules/laz-perf/lib/web/laz-perf.wasm';
 import { readPoints, parseHeader, nztmToLatLon, latLonToNztm, mergePoints } from './las.js';
-import { LINZ, catalogUrl, parseCatalog, tileIndexUrl, tilesFromIndex, linzQuery, linzGeojsonLink, overpassUrl } from './fetchdata.js';
+import { LINZ, catalogUrl, parseCatalog, tileIndexUrl, tilesFromIndex, linzQuery, linzGeojsonLink, overpassUrl, OVERPASS } from './fetchdata.js';
 import { readShp } from './shp.js';
 import { readDbf } from './dbf.js';
 import { readPolyJson } from './geojson.js';
@@ -908,7 +908,7 @@ $('fLinks').onclick = () => {                                     // browser fal
 async function runProc(d, cmd, args) {
   return new Promise((res, rej) => { const p = d.childProcess.spawn(cmd, args); let err = ''; p.stderr.on('data', c => { err += c; }); p.on('error', rej); p.on('exit', code => code === 0 ? res() : rej(new Error(`${cmd} failed (${code}): ${err.slice(0, 300)}`))); });
 }
-async function curlTo(d, url, path) { if (d.download) return d.download(url, path); await runProc(d, 'curl', ['-L', '-f', '-sS', '--retry', '2', '--connect-timeout', '20', '-o', path, url]); }
+async function curlTo(d, url, path) { if (d.download) return d.download(url, path); await runProc(d, 'curl', ['-L', '-f', '-sS', '-A', 'LAZ-Viewer/0.2 (Studio Wainui)', '--retry', '2', '--connect-timeout', '20', '-o', path, url]); }
 async function readBuf(d, path) { const u = await d.fs.readFile(path); return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength); }
 $('fFind').onclick = async () => {
   const d = await desktopApi(); if (!d) return; const b = fetchBox(); if (!b) return toast('Enter a location: latitude, longitude or NZTM easting, northing.', 7000);
@@ -946,11 +946,14 @@ $('fGo').onclick = async () => {
       await d.fs.writeFile(`${dir}/${k === 'titles' ? 'titles' : 'outlines'}.json`, JSON.stringify({ features: feats }));
       const parsed = readPolyJson({ features: feats }); polys[k] = parsed.polys;
     }
-    try { await busy('Downloading OpenStreetMap buildings…'); const f = `${dir}/osm_buildings.json`; await curlTo(d, overpassUrl(b), f); const parsed = readPolyJson(await d.fs.readFile(f, 'utf8')); for (const p of parsed.polys) for (const r of p.rings) for (let k = 0; k < r.length; k += 2) { const [e, n] = latLonToNztm(r[k + 1], r[k]); r[k] = e; r[k + 1] = n; } polys.osm = parsed.polys; } catch (e) { polys.osm = null; toast('OpenStreetMap was not reachable; carrying on with LINZ and LiDAR only.', 6000); }
+    { await busy('Downloading OpenStreetMap buildings…'); polys.osm = null; let why = '';
+      for (const base of OVERPASS) { try { const f = `${dir}/osm_buildings.json`; await curlTo(d, overpassUrl(b, base), f); const parsed = readPolyJson(await d.fs.readFile(f, 'utf8')); for (const p of parsed.polys) for (const r of p.rings) for (let k = 0; k < r.length; k += 2) { const [e, n] = latLonToNztm(r[k + 1], r[k]); r[k] = e; r[k + 1] = n; } polys.osm = parsed.polys; break; } catch (e) { why = e.message || String(e); } }
+      if (!polys.osm) toast(`OpenStreetMap buildings could not be downloaded (${why.slice(0, 140)}). Carrying on with LINZ and LiDAR only.`, 9000); }
     S.shp.outlines = polys.outlines; S.shp.titles = polys.titles; S.shp.osm = polys.osm; renderInputs();
     S.pts = mergePoints(parts); S.acc = acc; S.hole = dbox ? [0, 0, det, det] : null; S.terrain = terrainGrid(acc); S.ptsName = `${name}.laz`; S.site = []; drawSite();
     await rebuild(true); $('fetchPanel').hidden = true;
-    toast(`Loaded ${urls.length} LiDAR tile(s), ${polys.outlines.length} building outlines and ${polys.titles.length} property titles. Files saved in ${dir}.`, 9000);
+    const nets = await X.fetchSavedNetworks(false).catch(() => null);
+    toast(`Loaded ${urls.length} LiDAR tile(s), ${polys.outlines.length} building outlines and ${polys.titles.length} property titles${nets && nets.got.length ? ', plus ' + nets.got.length + ' network layer(s)' : ''}. Files saved in ${dir}.${nets && nets.needKey.length ? ' Add your API key for ' + nets.needKey.join(', ') + ' (Water tab, Saved layers) to get its pipe layers.' : ''}`, 13000);
   } catch (e) { toast('Download failed: ' + e.message, 10000); } finally { await busy(''); }
 };
 

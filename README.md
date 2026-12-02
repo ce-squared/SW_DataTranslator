@@ -13,7 +13,7 @@ Load a classified LiDAR tile (LAZ/LAS), and the app builds a white model of the 
 - **Shadow studies** to UDIA S-SAM Practice Note 1: dates, hours and interval, shade coloured by source (existing buildings, existing trees, proposal, beyond a complying envelope), A3 sheets with a draft methodology statement, PNG frames or MP4 video. Time stamp and sunrise-to-sunset bar on every frame.
 - **Flood model results.** Import depth (and velocity) GeoTIFFs from HEC-RAS or TUFLOW, one per time step, and play or export them over the 3D model.
 - **Indicative flooding** from the terrain alone: overland flow paths and ponding, and a rain-on-grid simulation. These are not hydraulic models (no pipes, culverts, kerbs or soakage) and every export is labelled.
-- **Pipe networks** from GeoJSON, shapefile or a council ArcGIS layer address, drawn on the ground surface.
+- **Pipe networks** from GeoJSON, shapefile or a council ArcGIS layer address, drawn on the ground surface. Saved layers (built-in list in `src/networks.js`, plus each user's own) are fetched automatically with the rest of the data for an area.
 
 ## Run it
 
@@ -33,6 +33,12 @@ Push a tag (`git tag v0.2.0 && git push --tags`) or run **Build desktop apps** f
 To build locally: `npm run dist:mac` on a Mac, `npm run dist:win` on Windows.
 
 **The builds are unsigned.** macOS will say the app cannot be opened (right-click > Open the first time) and Windows SmartScreen will warn. Fixing that needs an Apple Developer ID and a Windows code-signing certificate; then remove `CSC_IDENTITY_AUTO_DISCOVERY` from the workflow and add the certificates as repository secrets.
+
+## Releases and the update prompt
+
+To publish a version: set `version` in `package.json` (and `package-lock.json`), commit, then push a matching tag, e.g. `git tag v0.3.0 && git push origin v0.3.0`. The workflow builds both installers and attaches them to a GitHub Release. On start-up the app asks GitHub for the latest release and shows a download prompt if it is newer than the installed copy. This needs the repository to be public (the app holds no sign-in), and the first release to exist.
+
+API keys for council and LRIS data services are typed into the app by each user and stay on their computer. Never put a key in this repository.
 
 ## Layout
 
@@ -54,6 +60,8 @@ Downloaded data is saved in a `LAZ Viewer` folder in the user's home folder. The
 - LiDAR: LINZ via OpenTopography (CC BY 4.0).
 - LINZ NZ Building Outlines and NZ Property Titles (CC BY 4.0).
 - OpenStreetMap buildings (ODbL).
+- Council flood hazard and district plan layers (Waipā, Waikato District): named by plan version; check the ePlan for what has legal effect.
+- Land use capability (NZLRI 2021) and soil classification (FSL): Manaaki Whenua – Landcare Research, LRIS Portal, Landcare Data Use Licence. Needs each user's own LRIS API key. Regional scale (about 1:50,000), not a site survey.
 - Council three waters layers: each council's own terms. Positions are indicative; credit the council and say the work is derived, not authoritative.
 
 ## Known limits
