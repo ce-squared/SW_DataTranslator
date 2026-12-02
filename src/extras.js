@@ -1,0 +1,369 @@
+// LAZ Viewer v0.2 additions: flood (model import, flow paths, rain simulation), pipe networks, time stamp and day bar,
+// shadow study setup, frame and video export, desktop-app menu hooks. Wired into main.js through installExtras(ctx).
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { readTiff, parseAsc, classifyName, prepGrid, fillAndFlow, rainOnGrid } from './flood.js';
+import { terrainAt, buildCoarse } from './terrain.js';
+import { unzip } from './unzip.js';
+import { makeVideo } from './video.js';
+
+const DEPTH = [[0.1, '#cfeaf6', 'under 0.1 m'], [0.3, '#8ccbea', '0.1 – 0.3 m'], [0.5, '#4a9ad6', '0.3 – 0.5 m'], [1.0, '#1f5fb3', '0.5 – 1.0 m'], [Infinity, '#0c2c78', 'over 1.0 m']];
+const VEL = [[0.5, '#fde8a4', 'under 0.5 m/s'], [1.0, '#f8b155', '0.5 – 1 m/s'], [2.0, '#e6602b', '1 – 2 m/s'], [Infinity, '#9f1629', 'over 2 m/s']];
+const PATH = [[5, '#86bde8', 'Overland flow path'], [25, '#3b7dd0', 'Larger flow path (5× the threshold)'], [Infinity, '#153c93', 'Main flow path (25× the threshold)']];
+const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const PN = [['06-21', 'Winter solstice'], ['09-23', 'Spring equinox'], ['12-22', 'Summer solstice'], ['03-21', 'Autumn equinox']];
+
+export function installExtras(C) {
+  const { S, THREE, world, $, el, toast, busy, dirty } = C;
+  Object.assign(S, { flood: { sets: [], active: null, frame: 0, mode: 'depth', max: false, playing: null }, nets: [], stampOn: true, barOn: true, study: null });
+  const fileOf = (name, data) => new File([data], name);
+  let deferred = [];
+
+  // ================================================================ files
+  async function takeFiles(files) {
+    const all = [];
+    for (const f of files) { if (/\.zip$/i.test(f.name)) { try { const z = await unzip(new Uint8Array(await f.arrayBuffer())); for (const [n, d] of Object.entries(z)) all.push(fileOf(n.split('/').pop(), d)); } catch (e) { toast('Could not open ' + f.name + ': ' + e.message, 7000); } } else all.push(f); }
+    const mine = [], keep = [];
+    for (const f of all) {
+      const ext = f.name.split('.').pop().toLowerCase();
+      if (['tif', 'tiff', 'asc'].includes(ext)) { mine.push({ f, as: 'flood' }); continue; }
+      if (ext === 'geojson' || (ext === 'json' && !/demo/i.test(f.name))) { try { const j = JSON.parse(await f.text()); if (isLineJson(j)) { mine.push({ f, as: 'net', j }); continue; } } catch { /* main.js reports it */ } }
+      if (ext === 'shp') { const dv = new DataView(await f.slice(0, 100).arrayBuffer()); if ([1, 3, 11, 13, 21, 23].includes(dv.getInt32(32, true))) { mine.push({ f, as: 'net' }); continue; } }
+      keep.push(f);
+    }
+    deferred.push(...mine);
+    if (!keep.some(f => /\.(laz|las|glb)$/i.test(f.name))) await afterFiles();       // nothing that changes the context is coming: handle now
+    return keep;
+  }
+  async function afterFiles() {
+    const mine = deferred; deferred = []; if (!mine.length) return;
+    try {
+      const fl = mine.filter(m => m.as === 'flood').map(m => m.f); if (fl.length) await importFlood(fl);
+      for (const m of mine.filter(m => m.as === 'net')) { try { addNetwork(m.f.name, m.j ? parseLineJson(m.j) : parseShpLines(await m.f.arrayBuffer())); } catch (e) { toast('Could not read ' + m.f.name + ': ' + e.message, 7000); } }
+    } finally { await busy(''); }
+  }
+
+  // ================================================================ flood: sets and display
+  // A set: { name, kind: 'model' | 'sim' | 'paths', indicative, e0, n0 (NZTM of the SW corner), W, H, dx,
+  //          frames: [{ t, label, depth, vel }], dScale, max: { depth, vel }, acc, thr, zsrc (model terrain) }
+  const cur = () => S.flood.active;
+  function groundFn(set) {
+    const z = set.zsrc; if (z) return (e, n) => { const j = Math.floor((e - z.e0) / z.dx), i = Math.floor((n - z.n0) / z.dx); if (j < 0 || i < 0 || j >= z.W || i >= z.H) return NaN; return z.data[i * z.W + j]; };
+    return (e, n) => S.terrain ? terrainAt(S.terrain, e - S.origin[0], n - S.origin[1]) : C.groundAt(e - S.origin[0], -(n - S.origin[1]));
+  }
+  function buildMesh(set) {
+    if (set.mesh) { set.mesh.removeFromParent(); set.mesh.geometry.dispose(); set.mesh.material.map.dispose(); set.mesh.material.dispose(); }
+    const { W, H, dx } = set, s = Math.max(1, Math.ceil(Math.sqrt(W * H / 320000))), w2 = Math.floor((W - 1) / s) + 1, h2 = Math.floor((H - 1) / s) + 1, pos = new Float32Array(w2 * h2 * 3), uv = new Float32Array(w2 * h2 * 2), base = new Float32Array(w2 * h2), g = groundFn(set); let zlast = 0;
+    for (let i = 0; i < h2; i++) for (let j = 0; j < w2; j++) { const k = i * w2 + j, e = set.e0 + (j * s + 0.5) * dx, n = set.n0 + (i * s + 0.5) * dx; let z = set.zs ? set.zs[(i * s) * W + j * s] : g(e, n); if (!(z === z) || z == null) z = zlast; zlast = z; base[k] = z;
+      pos[k * 3] = e - S.origin[0]; pos[k * 3 + 1] = z; pos[k * 3 + 2] = -(n - S.origin[1]); uv[k * 2] = (j * s + 0.5) / W; uv[k * 2 + 1] = (i * s + 0.5) / H; }
+    const idx = new Uint32Array((w2 - 1) * (h2 - 1) * 6); let q = 0;
+    for (let i = 0; i < h2 - 1; i++) for (let j = 0; j < w2 - 1; j++) { const a = i * w2 + j; idx[q++] = a; idx[q++] = a + 1; idx[q++] = a + w2 + 1; idx[q++] = a; idx[q++] = a + w2 + 1; idx[q++] = a + w2; }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    const tex = new THREE.DataTexture(new Uint8Array(W * H * 4), W, H, THREE.RGBAFormat); tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    mesh.raycast = () => {}; mesh.renderOrder = 5; mesh.frustumCulled = false; set.mesh = mesh; set.base = base; set.step = s; set.w2 = w2; set.h2 = h2; world.add(mesh);
+  }
+  function fieldOf(set, what) {                              // -> [array, scale] for the frame or maximum on show
+    const F = S.flood, fr = set.frames[Math.min(F.frame, set.frames.length - 1)], useMax = F.max || !set.frames.length;
+    if (what === 'vel') return useMax ? [set.max.vel, 1] : [fr.vel, set.dScale]; return useMax ? [set.max.depth, 1] : [fr.depth, set.dScale];
+  }
+  function applyFlood() {
+    const F = S.flood; for (const s of F.sets) if (s.mesh) s.mesh.visible = s === F.active && s.visible !== false;
+    const set = F.active; if (!set || !set.mesh) { dirty(); return; }
+    const { W, H } = set, N = W * H, px = set.mesh.material.map.image.data, paths = F.mode === 'paths' && set.acc, vel = F.mode === 'vel' && (set.max.vel || set.frames[0]?.vel);
+    const [dep, dsc] = set.kind === 'paths' ? [set.max.depth, 1] : fieldOf(set, 'depth'), [vv, vsc] = vel ? fieldOf(set, 'vel') : [null, 1];
+    const cls = (vel ? VEL : DEPTH).map(c => [c[0], hex(c[1])]), pc = PATH.map(c => [c[0], hex(c[1])]), dmin = set.kind === 'model' ? 0.005 : 0.05, lo = cls[0][1];
+    for (let c = 0; c < N; c++) {
+      const d = dep ? dep[c] * dsc : 0, o = c * 4; let col = null;
+      if (d > dmin) { const v = vel ? (vv ? vv[c] * vsc : 0) : d; for (const k of cls) if (v < k[0]) { col = k[1]; break; } }
+      if (paths && !col && set.acc[c] >= set.thr) { const r = set.acc[c] / set.thr; for (const k of pc) if (r < k[0]) { col = k[1]; break; } }
+      if (col) { px[o] = col[0]; px[o + 1] = col[1]; px[o + 2] = col[2]; px[o + 3] = 215; } else { px[o] = lo[0]; px[o + 1] = lo[1]; px[o + 2] = lo[2]; px[o + 3] = 0; }
+    }
+    set.mesh.material.map.needsUpdate = true;
+    const pos = set.mesh.geometry.attributes.position, s = set.step;
+    for (let i = 0; i < set.h2; i++) for (let j = 0; j < set.w2; j++) { const k = i * set.w2 + j, d = dep ? dep[(i * s) * W + j * s] * dsc : 0; pos.array[k * 3 + 1] = set.base[k] + (d > 0 ? d : 0) + 0.12; }
+    pos.needsUpdate = true; renderFloodUI(); C.renderKey(); dirty();
+  }
+  function frameLabel(set, i) { const fr = set.frames[i]; if (!fr) return ''; if (fr.label) return fr.label; const m = Math.round(fr.t - set.frames[0].t); return `T+${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; }
+  function addSet(set) {
+    set.visible = true; const F = S.flood, same = F.sets.findIndex(s => s.name === set.name); if (same >= 0) removeSet(F.sets[same]);
+    F.sets.push(set); F.active = set; F.frame = set.kind === 'model' ? Math.max(0, set.frames.length >> 1) : set.frames.length - 1; F.max = !set.frames.length; F.mode = set.kind === 'paths' ? 'paths' : 'depth';
+    buildMesh(set); applyFlood(); C.renderKey();
+  }
+  function removeSet(set) { const F = S.flood; if (set.mesh) { set.mesh.removeFromParent(); set.mesh.geometry.dispose(); set.mesh.material.map.dispose(); set.mesh.material.dispose(); } F.sets.splice(F.sets.indexOf(set), 1); if (F.active === set) F.active = F.sets[F.sets.length - 1] || null; applyFlood(); C.renderKey(); }
+  function renderFloodUI() {
+    const F = S.flood, box = $('flSets'), set = F.active; box.replaceChildren();
+    for (const s of F.sets) { const r = el('input', { type: 'radio', name: 'flset', checked: s === set }); r.onchange = () => { F.active = s; F.frame = Math.min(F.frame, Math.max(0, s.frames.length - 1)); F.mode = s.kind === 'paths' ? 'paths' : 'depth'; F.max = !s.frames.length; applyFlood(); C.renderKey(); };
+      const v = el('input', { type: 'checkbox', checked: s.visible !== false, title: 'Show' }); v.onchange = () => { s.visible = v.checked; applyFlood(); C.renderKey(); };
+      const x = el('button', { className: 'x', textContent: '×', title: 'Remove' }); x.onclick = () => removeSet(s);
+      box.append(el('div', { className: 'layer' }, r, v, el('span', { className: 'lname', textContent: s.name, title: s.name }), el('span', { className: 'note', textContent: s.indicative ? 'indicative' : 'model' }), x)); }
+    $('flCtl').hidden = !set; if (!set) return;
+    const sh = $('flShow'); sh.replaceChildren(); const opt = (v, t) => sh.append(el('option', { value: v, textContent: t, selected: F.mode === v }));
+    if (set.kind === 'paths') opt('paths', 'Flow paths and ponding'); else { opt('depth', 'Depth'); if (set.max.vel || set.frames[0]?.vel) opt('vel', 'Velocity'); }
+    const many = set.frames.length > 1; $('flTime').hidden = !many; $('flMaxRow').hidden = !many || !set.max.depth; $('flMax').checked = F.max;
+    if (many) { const r = $('flFrame'); r.max = set.frames.length - 1; r.value = F.frame; r.disabled = F.max; $('flLabel').textContent = F.max ? 'Maximum' : frameLabel(set, F.frame); }
+    $('flExp').hidden = !many;
+  }
+  $('flShow').onchange = e => { S.flood.mode = e.target.value; applyFlood(); C.renderKey(); };
+  $('flFrame').oninput = e => { S.flood.frame = +e.target.value; applyFlood(); };
+  $('flMax').onchange = e => { S.flood.max = e.target.checked; applyFlood(); };
+  $('flPlay').onclick = () => { const F = S.flood; if (F.playing) { clearInterval(F.playing); F.playing = null; $('flPlay').textContent = '▶'; return; } $('flPlay').textContent = '❚❚'; F.max = false;
+    F.playing = setInterval(() => { const s = cur(); if (!s || s.frames.length < 2) return; F.frame = (F.frame + 1) % s.frames.length; applyFlood(); }, 350); };
+
+  // ---------------------------------------------------------------- flood: import model results
+  function ensureContext(asc, name) {                        // no LiDAR loaded: the model's own terrain becomes the ground
+    if (S.meta || !asc) return;
+    const mn = asc.data.reduce((a, v) => v === v && v < a ? v : a, Infinity), dem = asc.data.map(v => v === v ? v : mn), tg = { x0: 0, y0: 0, cell: asc.dx, W: asc.W, H: asc.H, dem, bld: new Uint8Array(asc.W * asc.H), top: new Float32Array(asc.W * asc.H) };
+    const co = buildCoarse(tg, null), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(co.ground.pos, 3)); g.setIndex(new THREE.BufferAttribute(co.ground.idx, 1));
+    const mesh = new THREE.Mesh(g); mesh.name = 'ground'; const ext = [asc.W * asc.dx, asc.H * asc.dx], ll = C.nztmToLatLon(asc.e0 + ext[0] / 2, asc.n0 + ext[1] / 2);
+    S.pts = null; S.acc = null; S.hole = null; S.terrain = tg;
+    C.installContext([mesh], { name, source: name + ' (model terrain grid)', origin_nztm: [asc.e0, asc.n0, 0], extent_m: ext, geo: { lat: ll.lat, lon: ll.lon, grid_convergence_deg: ll.convergence, timezone: 'Pacific/Auckland' } }, name);
+  }
+  async function importFlood(files) {
+    await busy('Reading flood model rasters…');
+    const ascF = files.filter(f => /\.asc$/i.test(f.name)), tifs = files.filter(f => /\.tiff?$/i.test(f.name)); let asc = null;
+    for (const f of ascF) { const c = classifyName(f.name); if (!asc && (c.kind === 'terrain' || !tifs.length || ascF.length === 1)) asc = parseAsc(await f.text()); }
+    if (!tifs.length && asc && !S.meta) { ensureContext(asc, ascF[0].name.replace(/\.asc$/i, '')); return toast('Loaded the terrain grid as the ground. Add depth rasters (GeoTIFF) to show flooding.', 7000); }
+    const items = []; for (const f of tifs) { try { const r = await readTiff(await f.arrayBuffer()); items.push({ ...classifyName(f.name), r, name: f.name }); } catch (e) { toast(`${f.name}: ${e.message}`, 8000); } }
+    const dep = items.filter(i => i.kind === 'depth'), vel = items.filter(i => i.kind === 'velocity'); if (!dep.length) return toast('No depth rasters found. Name them with "Depth" (and "Velocity") so they can be told apart.', 8000);
+    const g0 = dep[0].r; if (g0.e0 < 1e6 || g0.n0 < 4e6) toast('These rasters do not look like NZTM2000 coordinates; they may sit in the wrong place.', 9000);
+    if (!S.meta && !asc) return toast('Load LiDAR for the area first, or include the model terrain grid (.asc), so the depths have ground to sit on.', 9000);
+    ensureContext(asc, 'Flood model area');
+    const same = (a) => a.W === g0.W && a.H === g0.H && Math.abs(a.e0 - g0.e0) < 0.01 && Math.abs(a.n0 - g0.n0) < 0.01, bad = dep.filter(d => !same(d.r)).length + vel.filter(d => !same(d.r)).length;
+    if (bad) toast(`${bad} raster(s) are on a different grid from the first and were skipped.`, 8000);
+    const clean = (a) => { const o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = a[k] === a[k] && a[k] > 0 ? a[k] : 0; return o; };
+    const steps = dep.filter(d => same(d.r) && !d.max && d.t != null).sort((a, b) => a.t - b.t), frames = steps.map(d => { const v = vel.find(x => same(x.r) && !x.max && x.t === d.t); return { t: d.t, label: d.clock, depth: clean(d.r.data), vel: v ? clean(v.r.data) : null }; });
+    const mxF = dep.find(d => same(d.r) && d.max) || (!steps.length ? dep.find(d => same(d.r)) : null), mvF = vel.find(d => same(d.r) && d.max), N = g0.W * g0.H, mx = mxF ? clean(mxF.r.data) : new Float32Array(N); let mv = mvF ? clean(mvF.r.data) : null;
+    if (!mxF) for (const f of frames) for (let k = 0; k < N; k++) if (f.depth[k] > mx[k]) mx[k] = f.depth[k];
+    if (!mv && frames.some(f => f.vel)) { mv = new Float32Array(N); for (const f of frames) if (f.vel) for (let k = 0; k < N; k++) if (f.vel[k] > mv[k]) mv[k] = f.vel[k]; }
+    let top = 0; for (const v of mx) if (v > top) top = v;
+    const name = ($('flName').value.trim() || `Flood model ${S.flood.sets.filter(s => s.kind === 'model').length + 1}`);
+    addSet({ name, kind: 'model', indicative: false, e0: g0.e0, n0: g0.n0, W: g0.W, H: g0.H, dx: g0.dx, frames, dScale: 1, max: { depth: mx, vel: mv }, zsrc: asc, maxFromSteps: !mxF });
+    $('flName').value = ''; tab('water');
+    toast(`${name}: ${frames.length} time step(s)${frames.length ? ' from ' + frameLabel(cur(), 0) + ' to ' + frameLabel(cur(), frames.length - 1) : ''}, deepest ${top.toFixed(2)} m${vel.length ? ', with velocity' : ', no velocity rasters'}${mxF ? '' : '. Maximum is taken from the time steps, so it can sit under the true peak'}.`, 10000);
+  }
+  $('flImport').onclick = () => $('flFile').click();
+  $('flFile').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await C.handleFiles(f); };
+
+  // ---------------------------------------------------------------- flood: indicative tools
+  const needTerrain = () => { if (S.terrain) return true; toast('These tools need a LiDAR tile loaded in this session (the saved demo model has no terrain grid).', 8000); return false; };
+  const setFromGrid = (g, extra) => ({ e0: S.origin[0] + g.x0, n0: S.origin[1] + g.y0, W: g.W, H: g.H, dx: g.dx, zs: g.zg, indicative: true, ...extra });
+  $('flPaths').onclick = async () => {
+    if (!needTerrain()) return;
+    try { await busy('Tracing flow paths and ponding…'); const g = prepGrid(S.terrain, 1.2e6), r = fillAndFlow(g), thr = +$('flThr').value;
+      addSet(setFromGrid(g, { name: 'Flow paths and ponding', kind: 'paths', frames: [], dScale: 1, max: { depth: r.depth, vel: null }, acc: r.acc, thr }));
+      toast(`Ponding in low points: ${r.pond_m2.toLocaleString('en-NZ')} m² holding ${r.pond_m3.toLocaleString('en-NZ')} m³ if filled to the brim. Indicative only: no pipes, culverts or soakage.`, 10000);
+    } catch (e) { toast('Flow paths failed: ' + e.message, 8000); } finally { await busy(''); }
+  };
+  $('flThr').onchange = e => { const s = S.flood.sets.find(x => x.kind === 'paths'); if (s) { s.thr = +e.target.value; if (cur() === s) applyFlood(); } };
+  $('flRun').onclick = async () => {
+    if (!needTerrain()) return;
+    const rainMm = +$('flRain').value, durMin = +$('flDur').value, watch = +$('flWatch').value, runoff = Math.max(0, Math.min(100, +$('flRunoff').value)) / 100;
+    if (!(rainMm > 0) || !(durMin > 0)) return toast('Enter the rainfall depth (mm) and how long it falls for (minutes).', 6000);
+    try { await busy('Running the indicative rain simulation…'); const g = prepGrid(S.terrain, +$('flQual').value), total = durMin + Math.max(0, watch), every = total <= 90 ? 5 : total <= 240 ? 10 : 20;
+      const r = await rainOnGrid(g, { rainMm, durMin, totalMin: total, everyMin: every, runoff }, busy);
+      for (const f of r.frames) f.label = null;
+      addSet(setFromGrid(g, { name: `Rain ${rainMm} mm in ${durMin} min${runoff < 1 ? ', ' + Math.round(runoff * 100) + '% runoff' : ''}`, kind: 'sim', frames: r.frames, dScale: 0.001, max: { depth: r.maxDepth, vel: r.maxVel } }));
+      const b = r.balance; toast(`Simulated ${total} min on ${g.dx} m cells. Of ${b.rained_m3.toLocaleString('en-NZ')} m³ of runoff, ${b.left_edges_m3.toLocaleString('en-NZ')} m³ left through the edges. Indicative only.`, 10000);
+    } catch (e) { toast('Simulation failed: ' + e.message, 8000); } finally { await busy(''); }
+  };
+
+  // ================================================================ pipe networks
+  const isLineGeom = (t) => /LineString|Point/i.test(t || '');
+  function isLineJson(j) { if (Array.isArray(j.features) && j.features.length) { const f = j.features.find(x => x.geometry); if (!f) return false; return f.geometry.paths != null || f.geometry.x != null || isLineGeom(f.geometry.type); } return false; }
+  function toNZTM(x, y) {                                    // accepts NZTM, lon/lat or web mercator
+    if (Math.abs(x) <= 180 && Math.abs(y) <= 90) return C.latLonToNztm(y, x);
+    if (Math.abs(x) > 1.2e7) { const lon = x / 6378137 * 180 / Math.PI, lat = (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI; return C.latLonToNztm(lat, lon); }
+    return [x, y];
+  }
+  function parseLineJson(j) {
+    const lines = [], points = []; let attrs = null;
+    const L = (c) => { if (c.length > 1) lines.push(c.map(p => toNZTM(p[0], p[1]))); };
+    for (const f of j.features || []) { const g = f.geometry; if (!g) continue; attrs = attrs || f.properties || f.attributes;
+      if (g.paths) g.paths.forEach(L); else if (g.x != null) points.push(toNZTM(g.x, g.y));
+      else if (g.type === 'LineString') L(g.coordinates); else if (g.type === 'MultiLineString') g.coordinates.forEach(L); else if (g.type === 'Point') points.push(toNZTM(g.coordinates[0], g.coordinates[1])); else if (g.type === 'MultiPoint') g.coordinates.forEach(p => points.push(toNZTM(p[0], p[1]))); }
+    return { lines, points, fields: attrs ? Object.keys(attrs) : [] };
+  }
+  function parseShpLines(buf) {
+    const dv = new DataView(buf), lines = [], points = []; let p = 100;
+    while (p + 8 <= buf.byteLength) { const len = dv.getInt32(p + 4, false) * 2, o = p + 8, t = dv.getInt32(o, true);
+      if (t === 1 || t === 11 || t === 21) points.push(toNZTM(dv.getFloat64(o + 4, true), dv.getFloat64(o + 12, true)));
+      else if (t === 3 || t === 13 || t === 23) { const np = dv.getInt32(o + 36, true), nt = dv.getInt32(o + 40, true), parts = []; for (let k = 0; k < np; k++) parts.push(dv.getInt32(o + 44 + k * 4, true)); parts.push(nt); const po = o + 44 + np * 4;
+        for (let k = 0; k < np; k++) { const c = []; for (let q = parts[k]; q < parts[k + 1]; q++) c.push(toNZTM(dv.getFloat64(po + q * 16, true), dv.getFloat64(po + q * 16 + 8, true))); if (c.length > 1) lines.push(c); } }
+      p = o + len; }
+    return { lines, points, fields: [] };
+  }
+  const netColour = (name) => /storm|\bsw\b|drain/i.test(name) ? '#2a9d55' : /waste|sewer|\bww\b|foul/i.test(name) ? '#c0392b' : /water|supply|potable/i.test(name) ? '#2f6fd0' : '#555a63';
+  function drapeNet(N) {
+    if (N.obj) { N.obj.removeFromParent(); N.obj.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); }
+    const grp = new THREE.Group(), off = +$('nwOff').value || 0, gz = (e, n) => { const z = S.terrain ? terrainAt(S.terrain, e - S.origin[0], n - S.origin[1]) : C.groundAt(e - S.origin[0], -(n - S.origin[1])); return (z ?? 0) + off; }, seg = [];
+    const P = (e, n) => [e - S.origin[0], gz(e, n), -(n - S.origin[1])];
+    for (const ln of N.data.lines) for (let k = 0; k + 1 < ln.length; k++) { const [a, b] = [ln[k], ln[k + 1]], d = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(d / 4)); for (let q = 0; q < m; q++) { const t0 = q / m, t1 = (q + 1) / m; seg.push(...P(a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0), ...P(a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1)); } }
+    if (seg.length) { const g = new LineSegmentsGeometry(); g.setPositions(seg); const m = new LineMaterial({ color: N.color, linewidth: +$('nwW').value || 0.8, worldUnits: true }); const l = new LineSegments2(g, m); l.raycast = () => {}; l.frustumCulled = false; grp.add(l); }
+    if (N.data.points.length) { const pp = new Float32Array(N.data.points.length * 3); N.data.points.forEach((p, i) => pp.set(P(p[0], p[1]).map((v, a) => a === 1 ? v + 0.15 : v), i * 3)); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pp, 3)); const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: N.color, size: Math.max(1.2, (+$('nwW').value || 0.8) * 2.2), sizeAttenuation: true })); pts.raycast = () => {}; grp.add(pts); }
+    grp.visible = N.visible; N.obj = grp; world.add(grp);
+  }
+  function addNetwork(name, data) {
+    if (!S.meta) return toast('Load a context first, then add the network.', 6000);
+    if (!data.lines.length && !data.points.length) return toast(name + ' has no lines or points.', 6000);
+    const clean = name.replace(/\.(geojson|json|shp)$/i, '').replace(/[_-]+/g, ' '), N = { name: clean, color: netColour(name), visible: true, data };
+    S.nets.push(N); drapeNet(N); renderNets(); C.renderKey(); dirty(); tab('water');
+    const len = data.lines.reduce((a, l) => a + l.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - l[i][0], p[1] - l[i][1]), 0), 0);
+    toast(`${clean}: ${data.lines.length.toLocaleString('en-NZ')} lines (${Math.round(len).toLocaleString('en-NZ')} m) and ${data.points.length.toLocaleString('en-NZ')} points, drawn on the ground surface. Positions are indicative.`, 9000);
+  }
+  function renderNets() {
+    const box = $('nwList'); box.replaceChildren();
+    for (const N of S.nets) { const v = el('input', { type: 'checkbox', checked: N.visible }); v.onchange = () => { N.visible = v.checked; N.obj.visible = v.checked; C.renderKey(); dirty(); };
+      const c = el('input', { type: 'color', value: N.color }); c.oninput = () => { N.color = c.value; N.obj.traverse(o => o.material?.color?.set(c.value)); C.renderKey(); dirty(); };
+      const nm = el('input', { type: 'text', value: N.name, style: 'flex:1;border:none;background:none;padding:0' }); nm.onchange = () => { N.name = nm.value; C.renderKey(); };
+      const x = el('button', { className: 'x', textContent: '×' }); x.onclick = () => { N.obj.removeFromParent(); S.nets.splice(S.nets.indexOf(N), 1); renderNets(); C.renderKey(); dirty(); };
+      box.append(el('div', { className: 'layer' }, v, c, nm, x)); }
+  }
+  $('nwAdd').onclick = () => $('nwFile').click();
+  $('nwFile').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await C.handleFiles(f); };
+  $('nwOff').onchange = $('nwW').onchange = () => { S.nets.forEach(drapeNet); dirty(); };
+  function sceneBoxNZTM() { if (S.terrain) { const t = S.terrain; return [S.origin[0] + t.x0, S.origin[1] + t.y0, S.origin[0] + t.x0 + t.W * t.cell, S.origin[1] + t.y0 + t.H * t.cell]; } const e = S.meta?.extent_m || [500, 500]; return [S.origin[0], S.origin[1], S.origin[0] + e[0], S.origin[1] + e[1]]; }
+  $('nwGet').onclick = async () => {
+    if (!S.meta) return toast('Load a context first.', 5000);
+    let url = $('nwUrl').value.trim().replace(/\?.*$/, '').replace(/\/+$/, ''); if (!/^https:\/\/.+\/(FeatureServer|MapServer)(\/\d+)?$/i.test(url)) return toast('Paste the address of an ArcGIS layer, ending in /FeatureServer/0 (or another layer number).', 8000);
+    if (!/\/\d+$/.test(url)) url += '/0';
+    const b = sceneBoxNZTM(), q = (off) => `${url}/query?where=1%3D1&geometry=${b.map(v => v.toFixed(0)).join('%2C')}&geometryType=esriGeometryEnvelope&inSR=2193&spatialRel=esriSpatialRelIntersects&outFields=*&outSR=2193&f=json&resultOffset=${off}&resultRecordCount=2000`;
+    try { await busy('Downloading the network layer…'); const feats = [], d = await C.desktopApi(); let title = url.split('/').slice(-3, -2)[0] || 'Network';
+      for (let off = 0; off < 40000; off += 2000) { let j;
+        if (d) { const tmp = (await d.os.tmpdir()).replace(/\\/g, '/') + `/lazviewer_net_${off}.json`; await C.curlTo(d, q(off), tmp); j = JSON.parse(await d.fs.readFile(tmp, 'utf8')); } else j = await (await fetch(q(off))).json();
+        if (j.error) throw new Error(j.error.message || 'the service returned an error'); feats.push(...(j.features || [])); if (!j.exceededTransferLimit || !(j.features || []).length) break; }
+      if (!feats.length) return toast('That layer has nothing inside this area.', 7000);
+      addNetwork(title.replace(/_/g, ' '), parseLineJson({ features: feats })); $('nwUrl').value = '';
+    } catch (e) { toast('Could not download that layer' + (e.message ? ': ' + e.message : '') + '. In the browser version, download the layer as GeoJSON and drop the file in instead.', 11000); } finally { await busy(''); }
+  };
+
+  // ================================================================ key, time stamp, day bar, watermark
+  S.extraKey = () => {
+    const out = [], set = cur();
+    for (const N of S.nets) if (N.visible) out.push({ label: `${N.name} (council data, indicative position)`, color: N.color, line: true });
+    if (set && set.visible !== false) { const tag = set.indicative ? ' (indicative)' : '';
+      if (S.flood.mode === 'vel') VEL.forEach(c => out.push({ label: `Velocity ${c[2]}${tag}`, color: c[1] }));
+      else { DEPTH.forEach((c, i) => { if (set.kind === 'paths' && i === 0) return; out.push({ label: `${set.kind === 'paths' ? 'Ponding' : 'Depth'} ${c[2]}${tag}`, color: c[1] }); });
+        if (S.flood.mode === 'paths') PATH.forEach(c => out.push({ label: `${c[2]} (indicative)`, color: c[1] })); } }
+    return out;
+  };
+  const floodClock = () => { const set = cur(); return set && set.visible !== false && set.frames.length > 1 ? set : null; };
+  function stampInfo() {
+    const set = floodClock();
+    if (set) { const F = S.flood, n = set.frames.length, i = Math.min(F.frame, n - 1); return { text: `${set.name} · ${F.max ? 'maximum' : frameLabel(set, i)}`, frac: F.max ? null : i / (n - 1), l0: frameLabel(set, 0), l1: frameLabel(set, n - 1) }; }
+    if (!S.meta || !S.sun.on) return null;
+    const [y, m, d] = S.sun.date.split('-').map(Number), { rise, set: sset } = C.sunTimes(S.sun.date), tz = (S.sun.label || '').split(' ').pop();
+    return { text: `${d} ${MONTHS[m - 1]} ${y} · ${C.fmtTime(S.sun.minutes)} ${tz}`, frac: rise != null && sset > rise ? Math.max(0, Math.min(1, (S.sun.minutes - rise) / (sset - rise))) : null, l0: rise != null ? `Sunrise ${C.fmtTime(rise)}` : '', l1: sset != null ? `Sunset ${C.fmtTime(sset)}` : '' };
+  }
+  function drawStamp(g, x, y, fs, info) {                     // box with the date/time text and the day (or event) bar
+    const bar = S.barOn && info.frac != null, pad = fs * 0.7; g.font = `600 ${fs}px system-ui, sans-serif`; const tw = g.measureText(info.text).width, bw = Math.max(tw, bar ? fs * 15 : 0) + pad * 2, bh = fs + pad * 2 + (bar ? fs * 2.3 : 0);
+    g.fillStyle = 'rgba(255,255,255,0.93)'; g.fillRect(x, y, bw, bh); g.strokeStyle = '#c9c7c0'; g.lineWidth = Math.max(1, fs / 16); g.strokeRect(x + .5, y + .5, bw, bh);
+    g.fillStyle = '#26282b'; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(info.text, x + pad, y + pad + fs * 0.5);
+    if (bar) { const x0 = x + pad, x1 = x + bw - pad, by = y + pad + fs * 1.75, t = Math.max(2, fs * 0.22); g.fillStyle = '#dcdad3'; g.fillRect(x0, by - t / 2, x1 - x0, t); g.fillStyle = '#c8431f'; g.fillRect(x0, by - t / 2, (x1 - x0) * info.frac, t);
+      g.beginPath(); g.arc(x0 + (x1 - x0) * info.frac, by, fs * 0.36, 0, 6.2832); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = Math.max(1.5, fs / 9); g.stroke();
+      g.font = `400 ${fs * 0.68}px system-ui, sans-serif`; g.fillStyle = '#5b5f66'; g.fillText(info.l0, x0, by + fs * 0.95); g.textAlign = 'right'; g.fillText(info.l1, x1, by + fs * 0.95); g.textAlign = 'left'; }
+    return bh;
+  }
+  const indicativeOn = () => { const s = cur(); return s && s.visible !== false && s.indicative; };
+  S.overlay = (g, w, h) => {                                  // burned into every exported image and video frame
+    const fs = Math.round(h * 0.02), info = S.stampOn ? stampInfo() : null; if (info) drawStamp(g, Math.round(h * 0.022), Math.round(h * 0.022), fs, info);
+    if (indicativeOn()) { const t = 'INDICATIVE ONLY · not a hydraulic model · no pipes, culverts or soakage'; g.font = `700 ${Math.round(h * 0.019)}px system-ui, sans-serif`; const tw = g.measureText(t).width, bx = (w - tw) / 2 - fs, by = h - Math.round(h * 0.06); g.fillStyle = 'rgba(159,22,41,0.92)'; g.fillRect(bx, by, tw + fs * 2, fs * 1.9); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(t, bx + fs, by + fs * 0.98); }
+    if (S.nets.some(n => n.visible)) { g.font = `400 ${Math.round(h * 0.012)}px system-ui, sans-serif`; g.fillStyle = '#41454b'; g.textBaseline = 'bottom'; g.textAlign = 'left'; g.fillText('Pipe networks derived from council asset data; not the authoritative source. Positions indicative, shown at the ground surface.', Math.round(h * 0.022), h - Math.round(h * 0.012)); }
+  };
+  let sig = '';
+  (function tick() { requestAnimationFrame(tick);
+    const info = S.stampOn ? stampInfo() : null, s2 = JSON.stringify([info, S.barOn, indicativeOn()]); if (s2 === sig) return; sig = s2;
+    const box = $('stamp'), cv = $('stampCv'); box.hidden = !info; $('wmark').hidden = !indicativeOn(); if (!info) return;
+    const g = cv.getContext('2d'); g.clearRect(0, 0, cv.width, cv.height); g.save(); g.scale(2, 2); const bh = drawStamp(g, 0, 0, 14, info); g.restore(); cv.style.height = Math.ceil(bh + 2) + 'px'; })();
+  $('stampOn').onchange = e => { S.stampOn = e.target.checked; }; $('barOn').onchange = e => { S.barOn = e.target.checked; };
+  $('shadeTreeOn').onchange = e => { S.shade.treeSplit = e.target.checked; C.renderKey(); dirty(); };
+  $('shadeTree').oninput = e => { S.shade.tree = e.target.value; C.renderKey(); dirty(); };
+
+  // ================================================================ frames and video
+  function composeFrame(w, h) {                               // the current view with key, time stamp, north arrow and notes
+    const { canvas: c, north } = C.renderFrame(w, h), g = c.getContext('2d'); S.overlay(g, w, h);
+    if (S.shade.key) { const items = C.keyItems(), fs = Math.round(h * 0.016), pad = fs; g.font = `400 ${fs}px system-ui, sans-serif`;
+      if (items.length) { const bw = Math.max(...items.map(i => g.measureText(i.label).width)) + fs * 1.5 + pad * 2.6, bh = items.length * fs * 1.8 + pad * 1.2, bx = w - bw - pad * 1.5, by = h - bh - pad * 1.5; g.fillStyle = 'rgba(255,255,255,0.93)'; g.fillRect(bx, by, bw, bh); g.strokeStyle = '#c9c7c0'; g.lineWidth = 1; g.strokeRect(bx + .5, by + .5, bw, bh); C.drawKey(g, bx + pad, by + pad * 0.6, fs, items, bw); } }
+    C.drawNorth(g, w - Math.round(h * 0.06), Math.round(h * 0.08), Math.round(h * 0.055), north); return c;
+  }
+  const pngBytes = async (c) => new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
+  // steps: [{ label, file, apply() }]. out: 'video' | 'frames'. One file per group (date or event).
+  async function exportSequence(groups, out, w, h, perSec, baseName) {
+    const files = [];
+    for (const grp of groups) {
+      let vid = null; if (out === 'video') vid = await makeVideo(w, h, 30);
+      for (let i = 0; i < grp.steps.length; i++) { const st = grp.steps[i]; await busy(`${grp.name}: ${st.label} (${i + 1} of ${grp.steps.length})…`); st.apply(); const c = composeFrame(w, h);
+        if (vid) await vid.add(c, Math.max(1, Math.round(30 / perSec)) * (i === grp.steps.length - 1 ? 3 : 1)); else files.push({ name: `${grp.file}_${st.file}.png`, data: await pngBytes(c) }); }
+      if (vid) { const blob = await vid.finish(); files.push({ name: `${grp.file}.${vid.ext}`, data: new Uint8Array(await blob.arrayBuffer()), type: blob.type }); }
+    }
+    if (files.length === 1) await C.saveFile(`${baseName}_${files[0].name}`, new Blob([files[0].data], { type: files[0].type || 'image/png' }), 'Saved.');
+    else if (files.length) await C.saveFile(`${baseName}_${out === 'video' ? 'videos' : 'frames'}.zip`, C.zipStore(files), 'Saved.');
+  }
+  const safe = (t) => String(t).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
+  async function exportFlood(out) {
+    const set = cur(); if (!set || set.frames.length < 2) return; const F = S.flood, keep = { frame: F.frame, max: F.max }, [w, h] = $('flSize').value.split('x').map(Number);
+    if (F.playing) $('flPlay').click();
+    try { F.max = false; await exportSequence([{ name: set.name, file: safe(set.name), steps: set.frames.map((f, i) => ({ label: frameLabel(set, i), file: String(i + 1).padStart(3, '0'), apply: () => { F.frame = i; applyFlood(); } })) }], out, w, h, +$('flSpeed').value, safe(S.meta?.name || 'site')); }
+    catch (e) { toast('Export failed: ' + e.message, 9000); } finally { F.frame = keep.frame; F.max = keep.max; applyFlood(); await busy(''); }
+  }
+  $('flVideo').onclick = () => exportFlood('video'); $('flFrames').onclick = () => exportFlood('frames');
+
+  // ================================================================ shadow study setup
+  const parseT = (t) => { const m = String(t).trim().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?$/i); if (!m) return null; let hh = +m[1]; const mi = +(m[2] || 0); if (m[3] && /pm/i.test(m[3]) && hh < 12) hh += 12; if (m[3] && /am/i.test(m[3]) && hh === 12) hh = 0; return hh * 60 + mi; };
+  function studyCfg() {
+    const year = +$('sdYear').value || +S.sun.date.slice(0, 4), dates = PN.filter(([md]) => $('sd' + md.replace('-', '')).checked).map(([md, label]) => ({ md, label, date: `${year}-${md}` }));
+    const cd = $('sdCustom').value; if (cd) dates.push({ md: cd.slice(5), label: 'Selected date', date: cd });
+    const mode = $('sdMode').value, step = +$('sdInt').value, s0 = parseT($('sdStart').value), s1 = parseT($('sdEnd').value);
+    const times = (dateStr) => { if (mode === 'summary') return [570, 750, 930]; const { rise, set } = C.sunTimes(dateStr); let a = s0 ?? Math.ceil((rise + 60) / step) * step, b = s1 ?? Math.floor((set - 60) / step) * step; const o = []; for (let t = a; t <= b + 1e-6; t += step) o.push(t); return o; };
+    const label = mode === 'summary' ? '9:30am, 12:30pm, 3:30pm' : `every ${step} min, ${s0 != null ? C.fmtTime(s0) : '1 h after sunrise'} to ${s1 != null ? C.fmtTime(s1) : '1 h before sunset'}`;
+    return { dates, times, label, out: $('sdOut').value, size: $('sdSize').value.split('x').map(Number), perSec: +$('sdSpeed').value, year };
+  }
+  function studyInfo() {
+    const c = studyCfg(), n = c.dates.map(d => c.times(d.date).length), tot = n.reduce((a, b) => a + b, 0); $('sdRange').hidden = $('sdMode').value !== 'range'; $('sdVidRow').hidden = c.out === 'sheets';
+    const ex = c.dates[0] ? c.times(c.dates[0].date) : []; let t = c.dates.length ? `${tot} frame${tot === 1 ? '' : 's'} over ${c.dates.length} date${c.dates.length === 1 ? '' : 's'}` : 'Tick at least one date.';
+    if (ex.length) t += ` (${c.dates[0].label}: ${C.fmtTime(ex[0])} to ${C.fmtTime(ex[ex.length - 1])})`;
+    if (c.out === 'video' && tot) t += `. About ${Math.round(tot / c.perSec / Math.max(1, c.dates.length))} s of video per date.`;
+    if (c.out === 'sheets' && Math.max(0, ...n) > 15) t += '. More than 15 frames on a date are split across several sheets.';
+    if ($('sdMode').value === 'range' && +$('sdInt').value < 15) t += ' 5-minute steps are for animation; the practice note works in 15, 30 or 60 minutes.';
+    $('sdInfo').textContent = t;
+  }
+  function openStudy() {
+    if (!S.meta) return toast('Load a context first.');
+    $('sdYear').value = S.sun.date.slice(0, 4); $('sdColour').checked = S.shade.on; $('sdExist').value = S.shade.exist; $('sdTree').value = S.shade.tree; $('sdTreeOn').checked = S.shade.treeSplit; $('sdAdd').value = S.shade.add; $('sdBeyond').value = S.shade.beyond; $('sdKey').checked = S.shade.key; $('sdStamp').checked = S.stampOn; $('sdBar').checked = S.barOn;
+    $('study').hidden = false; studyInfo();
+  }
+  const sync = (id, v) => { const e = $(id); if (!e) return; if (e.type === 'checkbox') e.checked = v; else e.value = v; };
+  function applyStudyLook() {
+    S.shade.on = $('sdColour').checked; S.shade.exist = $('sdExist').value; S.shade.tree = $('sdTree').value; S.shade.treeSplit = $('sdTreeOn').checked; S.shade.add = $('sdAdd').value; S.shade.beyond = $('sdBeyond').value; S.shade.key = $('sdKey').checked; S.stampOn = $('sdStamp').checked; S.barOn = $('sdBar').checked;
+    sync('shadeOn', S.shade.on); sync('shadeExist', S.shade.exist); sync('shadeTree', S.shade.tree); sync('shadeTreeOn', S.shade.treeSplit); sync('shadeAdd', S.shade.add); sync('shadeBeyond', S.shade.beyond); sync('keyOn', S.shade.key); sync('stampOn', S.stampOn); sync('barOn', S.barOn); C.renderKey(); dirty();
+  }
+  document.querySelectorAll('#study input, #study select').forEach(e => e.addEventListener('input', () => { studyInfo(); applyStudyLook(); }));
+  $('studyBtn').onclick = openStudy; $('sdCancel').onclick = () => { $('study').hidden = true; };
+  $('sdGo').onclick = async () => {
+    const c = studyCfg(); if (!c.dates.length) return toast('Tick at least one date.'); applyStudyLook(); $('study').hidden = true;
+    const keep = { date: S.sun.date, minutes: S.sun.minutes, fv: cur()?.visible };
+    try {
+      if (c.out === 'sheets') { S.study = { dates: c.dates.map(d => [d.md, d.label, MONTHS[+d.md.slice(0, 2) - 1], d.date]), times: c.times, timesLabel: c.label }; await window.__app.exportDiagramSet(); return; }
+      const groups = c.dates.map(d => ({ name: `${d.label} ${+d.date.slice(8)} ${MONTHS[+d.date.slice(5, 7) - 1]}`, file: `${safe(d.label)}_${d.date}`, steps: c.times(d.date).map(t => ({ label: C.fmtTime(t), file: `${String(Math.floor(t / 60)).padStart(2, '0')}${String(t % 60).padStart(2, '0')}`, apply: () => { S.sun.date = d.date; S.sun.minutes = t; C.updateSun(); } })) }));
+      if (cur()) { cur().visible = false; applyFlood(); }      // the time stamp follows the sun during a shadow study
+      await exportSequence(groups, c.out, c.size[0], c.size[1], c.perSec, `${safe(S.meta.name || 'site')}_shading`);
+    } catch (e) { toast('Export failed: ' + e.message, 9000); }
+    finally { S.study = null; S.sun.date = keep.date; S.sun.minutes = keep.minutes; $('sunDate').value = keep.date; $('sunMin').value = keep.minutes; C.updateSun(); if (cur() && keep.fv !== undefined) { cur().visible = keep.fv; applyFlood(); } await busy(''); }
+  };
+
+  // ================================================================ context changes, tabs, desktop menu
+  S.onContext = () => { for (const s of S.flood.sets) buildMesh(s); applyFlood(); S.nets.forEach(drapeNet); renderNets(); };
+  function tab(name) { const b = document.querySelector(`[data-tabbtn="${name}"]`); if (b && !b.classList.contains('on')) b.click(); }
+  if (window.lazDesktop) {
+    document.body.classList.add('desktop');
+    window.lazDesktop.onMenu?.(async (cmd, payload) => {
+      if (cmd === 'open-files') await C.handleFiles((payload || []).map(f => fileOf(f.name, f.data)));
+      else if (cmd === 'fetch') C.openFetch(); else if (cmd === 'export-png') C.exportPNG(); else if (cmd === 'study') openStudy(); else if (cmd === 'toggle-side') C.toggleSide(); else if (cmd === 'plan') $('viewPlan').click();
+      else if (cmd === 'flood-import') $('flFile').click(); else if (cmd === 'network-add') $('nwFile').click();
+    });
+  }
+  renderFloodUI();
+  return { takeFiles, afterFiles, importFlood, addNetwork, applyFlood, exportSequence, composeFrame, openStudy, studyCfg, parseLineJson, stampInfo, tab };
+}

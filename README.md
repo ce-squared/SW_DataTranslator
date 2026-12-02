@@ -1,0 +1,71 @@
+# LAZ Viewer
+
+Clay context models from public LiDAR, for urban design, shading and flood communication. Built for Studio Wainui.
+
+Load a classified LiDAR tile (LAZ/LAS), and the app builds a white model of the ground, roofs, walls, parapets, verandahs and trees. Drop in proposal models, cast sun shadows, drape flood model results, add pipe networks, and export images, A3 diagram sheets and video.
+
+**Outputs are indicative.** The model comes from public LiDAR and council data, not survey. Walls, parapets, verandahs, tree undersides and the ground under buildings are partly inferred.
+
+## What it does
+
+- **Context model** from LiDAR, with LINZ building outlines and property titles, and OpenStreetMap buildings where LINZ has none.
+- **Areas up to 2 km.** Full detail in a central square (400 to 800 m); simplified ground and building blocks beyond.
+- **Shadow studies** to UDIA S-SAM Practice Note 1: dates, hours and interval, shade coloured by source (existing buildings, existing trees, proposal, beyond a complying envelope), A3 sheets with a draft methodology statement, PNG frames or MP4 video. Time stamp and sunrise-to-sunset bar on every frame.
+- **Flood model results.** Import depth (and velocity) GeoTIFFs from HEC-RAS or TUFLOW, one per time step, and play or export them over the 3D model.
+- **Indicative flooding** from the terrain alone: overland flow paths and ponding, and a rain-on-grid simulation. These are not hydraulic models (no pipes, culverts, kerbs or soakage) and every export is labelled.
+- **Pipe networks** from GeoJSON, shapefile or a council ArcGIS layer address, drawn on the ground surface.
+
+## Run it
+
+Needs Node.js 22 or later.
+
+```
+npm install
+npm start
+```
+
+`npm run build` writes the whole app to one file, `dist/index.html`. That file also runs in a browser on its own (without the download features).
+
+## Build the installers
+
+Push a tag (`git tag v0.2.0 && git push --tags`) or run **Build desktop apps** from the GitHub Actions tab. The workflow builds a Mac `.dmg` (Apple silicon and Intel) and a Windows `.exe` and attaches them to the run.
+
+To build locally: `npm run dist:mac` on a Mac, `npm run dist:win` on Windows.
+
+**The builds are unsigned.** macOS will say the app cannot be opened (right-click > Open the first time) and Windows SmartScreen will warn. Fixing that needs an Apple Developer ID and a Windows code-signing certificate; then remove `CSC_IDENTITY_AUTO_DISCOVERY` from the workflow and add the certificates as repository secrets.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `src/process.js` | LiDAR to clay model: terrain, roof planes, walls, parapets, verandahs, trees |
+| `src/terrain.js` | Terrain grid for the whole area and the simplified wider-area model |
+| `src/flood.js` | GeoTIFF/BigTIFF and ASC readers, flow paths and ponding, rain-on-grid solver |
+| `src/extras.js` | Flood display, pipe networks, time stamp, shadow study setup, frame and video export |
+| `src/video.js` | MP4 (H.264) encoding, WebM fallback |
+| `src/main.js` | Viewer, layers, sun, site and envelope, exports, data download |
+| `src/las.js`, `shp.js`, `dbf.js`, `geojson.js`, `unzip.js`, `fetchdata.js` | File readers and data service addresses |
+| `electron/` | Desktop shell: window, menus, file and download bridge |
+
+Downloaded data is saved in a `LAZ Viewer` folder in the user's home folder. The page can only read and write inside that folder and the temp folder.
+
+## Data sources
+
+- LiDAR: LINZ via OpenTopography (CC BY 4.0).
+- LINZ NZ Building Outlines and NZ Property Titles (CC BY 4.0).
+- OpenStreetMap buildings (ODbL).
+- Council three waters layers: each council's own terms. Positions are indicative; credit the council and say the work is derived, not authoritative.
+
+## Known limits
+
+- Tuned on Cambridge (town centre) and Karioi Crescent, Raglan (residential). Check parapets, verandahs and trees on each new site.
+- Shadow results have not yet been validated against a CAD package.
+- The rain simulation uses a simple local-inertial scheme on cells of 2 to 5 m; water reaching the edge of the area leaves.
+- Pipes are drawn at the ground surface. Depths and levels are not modelled.
+- `npm audit` reports issues in electron-builder's build-time dependencies. They are not shipped in the app.
+
+## Not built yet
+
+- Project files (save and reopen a job).
+- Code signing and auto-update.
+- Velocity display for imported models has not been tested on real velocity rasters.

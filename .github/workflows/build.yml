@@ -1,0 +1,30 @@
+name: Build desktop apps
+# Builds the Mac (.dmg) and Windows (.exe) installers. Run it from the Actions tab, or push a tag like v0.2.0.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'   # unsigned builds; remove once signing certificates are set up
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LAZ-Viewer-${{ matrix.os }}
+          path: |
+            release/*.dmg
+            release/*.exe
+          if-no-files-found: error

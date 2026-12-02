@@ -1,0 +1,88 @@
+// LAZ Viewer desktop shell. The app itself is the single page in dist/index.html; this file gives it a window,
+// menus, and the few things a web page cannot do: save downloads to disk and read files it has saved.
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, net } = require('electron');
+const path = require('path'), fs = require('fs'), fsp = fs.promises, os = require('os');
+
+let win = null;
+const DATA = path.join(os.homedir(), 'LAZ Viewer');
+// The page may only touch files inside ~/LAZ Viewer and the temp folder.
+function safe(p) {
+  const r = path.resolve(String(p)), ok = [DATA, os.tmpdir()].some(root => r === root || r.startsWith(root + path.sep));
+  if (!ok) throw new Error('Path is outside the LAZ Viewer data folder: ' + r);
+  return r;
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1500, height: 950, minWidth: 1000, minHeight: 650, backgroundColor: '#f3f2ee', title: 'LAZ Viewer',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//i.test(url)) shell.openExternal(url); } });
+  win.on('closed', () => { win = null; });
+}
+const send = (cmd, payload) => { if (win) win.webContents.send('menu', cmd, payload); };
+
+async function openFiles(filters) {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters });
+  if (r.canceled || !r.filePaths.length) return;
+  const files = []; for (const p of r.filePaths) files.push({ name: path.basename(p), data: new Uint8Array(await fsp.readFile(p)) });
+  send('open-files', files);
+}
+const ALL = [{ name: 'LAZ Viewer files', extensions: ['laz', 'las', 'shp', 'dbf', 'geojson', 'json', 'obj', 'stl', 'glb', 'tif', 'tiff', 'asc', 'zip'] }, { name: 'All files', extensions: ['*'] }];
+
+function buildMenu() {
+  const mac = process.platform === 'darwin';
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(mac ? [{ role: 'appMenu' }] : []),
+    { label: 'File', submenu: [
+      { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: () => win && win.reload() },
+      { label: 'Open Files…', accelerator: 'CmdOrCtrl+O', click: () => openFiles(ALL) },
+      { label: 'Get Data for an Area…', accelerator: 'CmdOrCtrl+G', click: () => send('fetch') },
+      { type: 'separator' },
+      { label: 'Import Flood Model Results…', click: () => openFiles([{ name: 'Flood rasters', extensions: ['tif', 'tiff', 'asc', 'zip'] }]) },
+      { label: 'Add Pipe Network…', click: () => openFiles([{ name: 'Network files', extensions: ['geojson', 'json', 'shp', 'zip'] }]) },
+      { type: 'separator' },
+      { label: 'Export Image…', accelerator: 'CmdOrCtrl+E', click: () => send('export-png') },
+      { label: 'Shadow Study…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('study') },
+      { type: 'separator' },
+      { label: 'Show Data Folder', click: async () => { await fsp.mkdir(DATA, { recursive: true }); shell.openPath(DATA); } },
+      { type: 'separator' }, mac ? { role: 'close' } : { role: 'quit' },
+    ] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [
+      { label: 'Show or Hide Panel', accelerator: '\\', click: () => send('toggle-side') },
+      { label: 'Plan View (True North Up)', accelerator: 'CmdOrCtrl+P', click: () => send('plan') },
+      { type: 'separator' }, { role: 'togglefullscreen' }, { role: 'reload' }, { role: 'toggleDevTools' },
+    ] },
+    { role: 'windowMenu' },
+  ]));
+}
+
+ipcMain.handle('fs:readFile', async (_e, p, enc) => { const b = await fsp.readFile(safe(p)); return enc ? b.toString(enc) : new Uint8Array(b); });
+ipcMain.handle('fs:writeFile', async (_e, p, data) => { await fsp.mkdir(path.dirname(safe(p)), { recursive: true }); await fsp.writeFile(safe(p), typeof data === 'string' ? data : Buffer.from(data)); });
+ipcMain.handle('fs:mkdir', async (_e, p) => { await fsp.mkdir(safe(p), { recursive: true }); });
+ipcMain.handle('fs:exists', async (_e, p) => { try { await fsp.access(safe(p)); return true; } catch { return false; } });
+ipcMain.handle('os:tmpdir', () => os.tmpdir());
+ipcMain.handle('os:homedir', () => os.homedir());
+ipcMain.handle('os:platform', () => process.platform);
+// Downloads run here, not in the page, so they are not blocked by browser cross-origin rules and can stream to disk.
+ipcMain.handle('download', async (_e, url, p) => {
+  if (!/^https:\/\//i.test(url)) throw new Error('Only https downloads are allowed.');
+  const dest = safe(p), tmp = dest + '.part'; await fsp.mkdir(path.dirname(dest), { recursive: true });
+  let last = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await net.fetch(url, { redirect: 'follow' }); if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      const out = fs.createWriteStream(tmp), reader = res.body.getReader();
+      for (;;) { const { done, value } = await reader.read(); if (done) break; if (!out.write(Buffer.from(value))) await new Promise(r => out.once('drain', r)); }
+      await new Promise((r, j) => { out.on('error', j); out.end(r); });
+      await fsp.rename(tmp, dest); return;
+    } catch (e) { last = e; await fsp.rm(tmp, { force: true }); }
+  }
+  throw new Error(`Download failed (${last && last.message}): ${url.slice(0, 120)}`);
+});
+
+app.whenReady().then(() => { buildMenu(); createWindow(); app.on('activate', () => { if (!win) createWindow(); }); });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
