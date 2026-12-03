@@ -158,6 +158,22 @@ export function installExtras(C) {
       toast(`Ponding in low points: ${r.pond_m2.toLocaleString('en-NZ')} m² holding ${r.pond_m3.toLocaleString('en-NZ')} m³ if filled to the brim. Indicative only: no pipes, culverts or soakage.`, 10000);
     } catch (e) { toast('Flow paths failed: ' + e.message, 8000); } finally { await busy(''); }
   };
+  // Fill to a level ("bathtub"): depth = level - ground wherever ground is below the level; optionally only where that
+  // ground joins the model edge through other ground below the level.
+  $('flFill').onclick = async () => {
+    if (!needTerrain()) return; const rl = parseFloat($('flRL').value);
+    if (!Number.isFinite(rl)) { let lo = Infinity, hi = -Infinity; const d = S.terrain.dem; for (let i = 0; i < d.length; i += 3) { const v = d[i]; if (v === v) { if (v < lo) lo = v; if (v > hi) hi = v; } } return toast(`Enter the water level in metres RL. Ground in this model runs from about ${lo.toFixed(1)} to ${hi.toFixed(1)} m.`, 8000); }
+    try { await busy('Filling to the level…'); const g = prepGrid(S.terrain, 1.2e6), { W, H, zg } = g, N = W * H, depth = new Float32Array(N), conn = $('flConn').checked, wet = new Uint8Array(N);
+      if (conn) { const st = new Int32Array(N); let n = 0; const push = (k) => { if (!wet[k] && zg[k] < rl) { wet[k] = 1; st[n++] = k; } };
+        for (let j = 0; j < W; j++) { push(j); push((H - 1) * W + j); } for (let i = 0; i < H; i++) { push(i * W); push(i * W + W - 1); }
+        while (n) { const k = st[--n], i = (k / W) | 0, j = k - i * W; if (j > 0) push(k - 1); if (j < W - 1) push(k + 1); if (i > 0) push(k - W); if (i < H - 1) push(k + W); } }
+      let a = 0, cut = 0, vol = 0, dmax = 0; const cell = g.dx * g.dx;
+      for (let k = 0; k < N; k++) { const d = rl - zg[k]; if (!(d > 0)) continue; if (conn && !wet[k]) { cut += cell; continue; } depth[k] = d; a += cell; vol += d * cell; if (d > dmax) dmax = d; }
+      if (!a) return toast(conn && cut ? `No ground at the model edge is below RL ${rl.toFixed(2)} m, so nothing is connected. ${Math.round(cut).toLocaleString('en-NZ')} m² of lower ground sits inside the model: untick "Only where connected" to see it.` : `No ground in the model is below RL ${rl.toFixed(2)} m.`, 10000);
+      addSet(setFromGrid(g, { name: `Water at RL ${rl.toFixed(2)} m${conn ? '' : ' (all low ground)'}`, kind: 'sim', frames: [], dScale: 1, max: { depth, vel: null } }));
+      toast(`Water at RL ${rl.toFixed(2)} m: ${Math.round(a).toLocaleString('en-NZ')} m² wet, up to ${dmax.toFixed(1)} m deep${conn && cut ? `. A further ${Math.round(cut).toLocaleString('en-NZ')} m² is below the level but cut off from the edge by higher ground` : ''}. Indicative: check the height datum; not for rainfall flooding.`, 12000);
+    } catch (e) { toast('Fill failed: ' + e.message, 8000); } finally { await busy(''); }
+  };
   $('flThr').onchange = e => { const s = S.flood.sets.find(x => x.kind === 'paths'); if (s) { s.thr = +e.target.value; if (cur() === s) applyFlood(); } };
   $('flRun').onclick = async () => {
     if (!needTerrain()) return;
@@ -491,5 +507,14 @@ export function installExtras(C) {
     });
   }
   renderFloodUI();
-  return { fetchLayer, fetchSavedNetworks, takeFiles, afterFiles, importFlood, addNetwork, addArea, applyFlood, exportSequence, composeFrame, openStudy, studyCfg, parseLineJson, stampInfo, tab };
+  // ---- project files: what this module owns, as plain data, and putting it back
+  function snapshot() { const F = S.flood; return { flood: { sets: F.sets, active: F.sets.indexOf(F.active), frame: F.frame, mode: F.mode, max: F.max }, nets: S.nets, areas: S.areas, stampOn: S.stampOn, barOn: S.barOn }; }
+  function clearAll() { const F = S.flood; if (F.playing) { clearInterval(F.playing); F.playing = null; } F.sets.slice().forEach(removeSet); S.nets.forEach(n => n.obj?.removeFromParent()); S.nets.length = 0; S.areas.forEach(a => a.obj?.removeFromParent()); S.areas.length = 0; srcState.clear(); renderNets(); renderAreas(); }
+  async function restore(P) {
+    const F = S.flood; for (const set of P.flood?.sets || []) { F.sets.push(set); buildMesh(set); }
+    if (P.flood) { F.active = F.sets[P.flood.active] || F.sets[F.sets.length - 1] || null; F.frame = P.flood.frame || 0; F.mode = P.flood.mode || 'depth'; F.max = !!P.flood.max; }
+    for (const N of P.nets || []) { S.nets.push(N); drapeNet(N); } for (const A of P.areas || []) { S.areas.push(A); drapeArea(A); }
+    renderNets(); renderAreas(); applyFlood(); C.renderKey(); dirty();
+  }
+  return { snapshot, clearAll, restore, fetchLayer, fetchSavedNetworks, takeFiles, afterFiles, importFlood, addNetwork, addArea, applyFlood, exportSequence, composeFrame, openStudy, studyCfg, parseLineJson, stampInfo, tab };
 }

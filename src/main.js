@@ -16,6 +16,7 @@ import { readPolyJson } from './geojson.js';
 import appIcon from './icon.png';
 import { buildClay, toOBJ, ROOF_PRESETS } from './process.js';
 import { newAcc, terrainGrid, buildCoarse, splitDetail } from './terrain.js';
+import { installProject } from './project.js';
 import { installExtras } from './extras.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -194,7 +195,7 @@ async function loadLidar(file) {
     await busy('Reading ' + file.name + '…');
     const pts = await readPoints(await file.arrayBuffer(), () => createLazPerf({ wasmBinary: lazWasm }), busy);
     await busy('Building the terrain grid…'); const big = Math.max(pts.header.max[0] - pts.header.min[0], pts.header.max[1] - pts.header.min[1]) > 800;
-    const sp = splitDetail(pts, S.detail, big ? 2 : 1); S.pts = sp.pts; S.acc = sp.acc; S.hole = sp.hole; S.terrain = terrainGrid(sp.acc); S.ptsName = file.name; await rebuild(true);
+    S.lidarRef = null; const sp = splitDetail(pts, S.detail, big ? 2 : 1); S.pts = sp.pts; S.acc = sp.acc; S.hole = sp.hole; S.terrain = terrainGrid(sp.acc); S.ptsName = file.name; await rebuild(true);
     if (sp.hole) toast(`Large tile: full detail for the central ${Math.round(sp.hole[2])} m, simplified ground and buildings beyond.`, 8000);
   } catch (e) { console.error(e); toast('Could not process ' + file.name + ': ' + (e.message || e), 9000); }
   finally { await busy(''); }
@@ -207,7 +208,7 @@ async function loadLidarFiles(files, bbox) {
     for (let i = 0; i < files.length; i++) { await busy(`Reading tile ${i + 1} of ${files.length}…`); const p = await readPoints(await files[i].arrayBuffer(), () => createLazPerf({ wasmBinary: lazWasm }), busy, { origin: org, bbox }); if (p.n) parts.push(p); }
     if (!parts.length) throw new Error('none of the tiles has points in that area');
     const pts = mergePoints(parts); let x1 = 0, y1 = 0; for (let k = 0; k < pts.n; k += 97) { if (pts.x[k] > x1) x1 = pts.x[k]; if (pts.y[k] > y1) y1 = pts.y[k]; }
-    await busy('Building the terrain grid…'); const sp = splitDetail(pts, S.detail, Math.max(x1, y1) > 800 ? 2 : 1); S.pts = sp.pts; S.acc = sp.acc; S.hole = sp.hole; S.terrain = terrainGrid(sp.acc); S.ptsName = files[0].name.replace(/\.(laz|las)$/i, '') + (files.length > 1 ? `_and_${files.length - 1}_more.laz` : '.laz'); await rebuild(true);
+    await busy('Building the terrain grid…'); S.lidarRef = null; const sp = splitDetail(pts, S.detail, Math.max(x1, y1) > 800 ? 2 : 1); S.pts = sp.pts; S.acc = sp.acc; S.hole = sp.hole; S.terrain = terrainGrid(sp.acc); S.ptsName = files[0].name.replace(/\.(laz|las)$/i, '') + (files.length > 1 ? `_and_${files.length - 1}_more.laz` : '.laz'); await rebuild(true);
     if (sp.hole) toast(`Large area: full detail for the central ${Math.round(sp.hole[2])} m, simplified ground and buildings beyond.`, 8000);
   } catch (e) { console.error(e); toast('Could not process the tiles: ' + (e.message || e), 9000); }
   finally { await busy(''); }
@@ -232,7 +233,7 @@ async function rebuild(first) {
     if (out.titleLines && out.titleLines.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out.titleLines, 3)); const l = new THREE.LineSegments(g); l.name = 'titles'; nodes.push(l); }
     if (S.hole && S.terrain) { await busy('Building the wider area…'); const co = buildCoarse(S.terrain, S.hole); meta.report.wider_area_buildings_m2 = co.building_m2; meta.full_extent_m = [S.terrain.W * S.terrain.cell, S.terrain.H * S.terrain.cell];
       for (const [k, m] of [['far_ground', co.ground], ['far_buildings', co.buildings]]) if (m.idx.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setIndex(new THREE.BufferAttribute(m.idx, 1)); const mesh = new THREE.Mesh(g); mesh.name = k; nodes.push(mesh); } }
-    $('roofBox').hidden = false; installContext(nodes, meta, name); installPoints(out.points.pos, out.points.cls);
+    $('roofBox').hidden = false; $('relinkBox').hidden = true; installContext(nodes, meta, name); installPoints(out.points.pos, out.points.cls);
     if (view) { camera.position.copy(view.pos); controls.target.copy(view.tgt); dirty(); }
   } finally { await busy(''); }
 }
@@ -286,7 +287,7 @@ function installPoints(pos, cls) {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const p = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true }));
   S.layers.filter(l => l.kind === 'points').forEach(removeLayer);
-  world.add(p);
+  world.add(p); p.userData.cls = cls;
   S.layers.push({ id: 'points', name: `Point cloud (${(n / 1e6).toFixed(2)} M)`, kind: 'points', object: p, color: null, visible: false, note: 'cleaned, by class' });
   p.visible = false; renderLayers(); dirty();
 }
@@ -342,6 +343,7 @@ async function handleFiles(files) {
   for (const f of files) {
     try {
       const ext = f.name.split('.').pop().toLowerCase();
+      if (ext === 'lazproj') { await PRJ.openProject(f); return; }
       if (ext === 'bin') loadPoints(await f.arrayBuffer());
       else if (ext === 'glb' && /_clay\.glb$/i.test(f.name)) await loadContext(await f.arrayBuffer(), f.name);
       else if (ext === 'glb' && !S.layers.some(l => l.kind === 'context')) await loadContext(await f.arrayBuffer(), f.name);
@@ -921,24 +923,44 @@ $('fFind').onclick = async () => {
     $('fStep2').hidden = !list.length; if (!list.length) toast('No LiDAR point clouds on OpenTopography cover that area.', 7000);
   } catch (e) { toast('Search failed: ' + e.message, 9000); } finally { await busy(''); }
 };
+// Where a fetched model's LiDAR came from: dataset, area and detail size. Enough to get the same points again (from the
+// tiles kept in the data folder if they are still there, otherwise by downloading), so a project file need not carry them.
+async function lidarFromRef(d, ref, dir) {
+  const b = ref.bbox, short = ref.dataset;
+  await busy('Reading the tile index…'); const ti = `${dir}/${short}_TileIndex.zip`; if (!(await d.fs.exists(ti))) await curlTo(d, tileIndexUrl(short), ti);
+  const urls = await tilesFromIndex(await readBuf(d, ti), b, latLonToNztm); if (!urls.length) throw new Error('No tiles of that dataset cover the area.');
+  if (urls.length > 40) throw new Error(`${urls.length} tiles cover this area; make it smaller (40 tiles at most).`);
+  const size = b[2] - b[0], det = Math.min(ref.detail || 600, size), two = size > det * 1.25, cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  const dbox = two ? [Math.floor(cx - det / 2), Math.floor(cy - det / 2), Math.floor(cx - det / 2) + det, Math.floor(cy - det / 2) + det] : null, org = dbox ? [dbox[0], dbox[1]] : [Math.floor(b[0]), Math.floor(b[1])];
+  const acc = newAcc(b[0] - org[0], b[1] - org[1], b[2] - org[0], b[3] - org[1], size > 800 ? 2 : 1);
+  const parts = [];
+  for (let i = 0; i < urls.length; i++) {
+    const fn = `${dir}/${urls[i].split('/').pop()}`;
+    if (!(await d.fs.exists(fn))) { await busy(`Downloading LiDAR tile ${i + 1} of ${urls.length} (can take a minute)…`); await curlTo(d, urls[i], fn); }
+    await busy(`Reading tile ${i + 1} of ${urls.length}…`);
+    parts.push(await readPoints(await readBuf(d, fn), () => createLazPerf({ wasmBinary: lazWasm }), busy, { origin: org, bbox: b, acc, detail: dbox }));
+  }
+  return { parts, acc, dbox, det, urls };
+}
+// A project opened without its LiDAR: fetch the points again so the model rules can be changed. The saved model is left as it is.
+async function relinkLidar() {
+  const ref = S.lidarRef; if (!ref) return; const d = await desktopApi(); if (!d) return toast('Fetching LiDAR needs the desktop app.', 6000);
+  try {
+    const home = (await d.os.homedir()).replace(/\\/g, '/'), dir = `${home}/LAZ Viewer/${String(ref.name).replace(/[^\w\- ]+/g, '_')}`; await d.fs.mkdir(dir, { recursive: true });
+    const { parts, acc, urls } = await lidarFromRef(d, ref, dir), pts = mergePoints(parts), o = S.origin;
+    if (Math.abs(pts.origin[0] - o[0]) > 0.01 || Math.abs(pts.origin[1] - o[1]) > 0.01) throw new Error('the fetched tiles do not line up with the saved model');
+    S.pts = pts; S.acc = acc; $('roofBox').hidden = false; $('relinkBox').hidden = true;
+    toast(`LiDAR linked again: ${urls.length} tile(s), ${(pts.n / 1e6).toFixed(2)} M points from ${ref.datasetName}. The model is unchanged until you change a roof or vegetation setting; it is then rebuilt with this version's rules.`, 12000);
+  } catch (e) { toast('Could not fetch the LiDAR again: ' + (e.message || e), 10000); } finally { await busy(''); }
+}
+$('relinkBtn').onclick = relinkLidar;
 $('fGo').onclick = async () => {
   const d = await desktopApi(); if (!d) return; const b = fetchBox(); if (!b) return; const short = $('fSet').value;
   try {
     const home = (await d.os.homedir()).replace(/\\/g, '/'), name = ($('fName').value.trim() || `site_${Math.round((b[0] + b[2]) / 2)}_${Math.round((b[1] + b[3]) / 2)}`).replace(/[^\w\- ]+/g, '_');
     const dir = `${home}/LAZ Viewer/${name}`; await d.fs.mkdir(dir, { recursive: true });
-    await busy('Reading the tile index…'); const ti = `${dir}/${short}_TileIndex.zip`; if (!(await d.fs.exists(ti))) await curlTo(d, tileIndexUrl(short), ti);
-    const urls = await tilesFromIndex(await readBuf(d, ti), b, latLonToNztm); if (!urls.length) throw new Error('No tiles of that dataset cover the area.');
-    if (urls.length > 40) throw new Error(`${urls.length} tiles cover this area; make it smaller (40 tiles at most).`);
-    const size = b[2] - b[0], det = Math.min(+$('fDetail').value || 600, size), two = size > det * 1.25, cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-    const dbox = two ? [Math.floor(cx - det / 2), Math.floor(cy - det / 2), Math.floor(cx - det / 2) + det, Math.floor(cy - det / 2) + det] : null, org = dbox ? [dbox[0], dbox[1]] : [Math.floor(b[0]), Math.floor(b[1])];
-    const acc = newAcc(b[0] - org[0], b[1] - org[1], b[2] - org[0], b[3] - org[1], size > 800 ? 2 : 1);
-    const parts = [];
-    for (let i = 0; i < urls.length; i++) {
-      const fn = `${dir}/${urls[i].split('/').pop()}`;
-      if (!(await d.fs.exists(fn))) { await busy(`Downloading LiDAR tile ${i + 1} of ${urls.length} (can take a minute)…`); await curlTo(d, urls[i], fn); }
-      await busy(`Reading tile ${i + 1} of ${urls.length}…`);
-      parts.push(await readPoints(await readBuf(d, fn), () => createLazPerf({ wasmBinary: lazWasm }), busy, { origin: org, bbox: b, acc, detail: dbox }));
-    }
+    const ref = { source: 'OpenTopography', dataset: short, datasetName: $('fSet').selectedOptions[0]?.textContent || short, bbox: b, detail: +$('fDetail').value || 600, name };
+    const { parts, acc, dbox, det, urls } = await lidarFromRef(d, ref, dir);
     const polys = {};
     for (const [k, base] of [['outlines', LINZ.outlines], ['titles', LINZ.parcels]]) {
       await busy(`Downloading LINZ ${k === 'titles' ? 'property titles' : 'building outlines'}…`); const feats = [];
@@ -950,7 +972,7 @@ $('fGo').onclick = async () => {
       for (const base of OVERPASS) { try { const f = `${dir}/osm_buildings.json`; await curlTo(d, overpassUrl(b, base), f); const parsed = readPolyJson(await d.fs.readFile(f, 'utf8')); for (const p of parsed.polys) for (const r of p.rings) for (let k = 0; k < r.length; k += 2) { const [e, n] = latLonToNztm(r[k + 1], r[k]); r[k] = e; r[k + 1] = n; } polys.osm = parsed.polys; break; } catch (e) { why = e.message || String(e); } }
       if (!polys.osm) toast(`OpenStreetMap buildings could not be downloaded (${why.slice(0, 140)}). Carrying on with LINZ and LiDAR only.`, 9000); }
     S.shp.outlines = polys.outlines; S.shp.titles = polys.titles; S.shp.osm = polys.osm; renderInputs();
-    S.pts = mergePoints(parts); S.acc = acc; S.hole = dbox ? [0, 0, det, det] : null; S.terrain = terrainGrid(acc); S.ptsName = `${name}.laz`; S.site = []; drawSite();
+    S.pts = mergePoints(parts); S.acc = acc; S.hole = dbox ? [0, 0, det, det] : null; S.terrain = terrainGrid(acc); S.ptsName = `${name}.laz`; S.lidarRef = ref; S.site = []; drawSite();
     await rebuild(true); $('fetchPanel').hidden = true;
     const nets = await X.fetchSavedNetworks(false).catch(() => null);
     toast(`Loaded ${urls.length} LiDAR tile(s), ${polys.outlines.length} building outlines and ${polys.titles.length} property titles${nets && nets.got.length ? ', plus ' + nets.got.length + ' network layer(s)' : ''}. Files saved in ${dir}.${nets && nets.needKey.length ? ' Add your API key for ' + nets.needKey.join(', ') + ' (Water tab, Saved layers) to get its pipe layers.' : ''}`, 13000);
@@ -965,4 +987,5 @@ function toggleSide(force) {
 $('sideBtn').onclick = () => toggleSide();
 window.addEventListener('keydown', e => { if (e.key === '\\' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); toggleSide(); } });
 const X = installExtras({ S, THREE, scene, world, camera, controls, renderer, sun, dirty, busy, toast, saveFile, zipStore, el, $, updateSun, sunTimes, fmtTime, renderFrame, keyItems, drawKey, drawNorth, northAngle, groundAt, fromNZTM, toNZTM, renderLayers, renderKey, installContext, removeLayer, desktopApi, curlTo, readBuf, nztmToLatLon, latLonToNztm, readShpPolys: readShp, readDbf, clay, applyVis, tzOffsetMin, sunPosition, stamp, frameAll, fitShadow, handleFiles: (f) => handleFiles(f), exportPNG: () => exportPNG(), openFetch: () => openFetch(), loadDemo: () => loadDemo(), toggleSide: () => toggleSide() });
-window.__app = { X, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
+const PRJ = installProject({ S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
+window.__app = { X, PRJ, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };

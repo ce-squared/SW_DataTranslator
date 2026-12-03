@@ -25,7 +25,12 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//i.test(url)) shell.openExternal(url); } });
   win.on('closed', () => { win = null; });
+  win.webContents.on('did-finish-load', () => { if (pendingOpen) { const p = pendingOpen; pendingOpen = null; setTimeout(() => sendFile(p), 1200); } });
 }
+// A project file opened from Finder or Explorer (double-click, or dropped on the app icon)
+let pendingOpen = process.argv.slice(1).find(a => /\.lazproj$/i.test(a)) || null;
+async function sendFile(p) { try { send('open-files', [{ name: path.basename(p), data: new Uint8Array(await fsp.readFile(p)) }]); } catch (e) { dialog.showErrorBox('LAZ Viewer', 'Could not open ' + p + ': ' + e.message); } }
+app.on('open-file', (e, p) => { e.preventDefault(); if (!/\.lazproj$/i.test(p)) return; if (win && !win.webContents.isLoading()) sendFile(p); else { pendingOpen = p; if (app.isReady() && !win) createWindow(); } });
 const send = (cmd, payload) => { if (win) win.webContents.send('menu', cmd, payload); };
 
 async function openFiles(filters) {
@@ -34,7 +39,7 @@ async function openFiles(filters) {
   const files = []; for (const p of r.filePaths) files.push({ name: path.basename(p), data: new Uint8Array(await fsp.readFile(p)) });
   send('open-files', files);
 }
-const ALL = [{ name: 'LAZ Viewer files', extensions: ['laz', 'las', 'shp', 'dbf', 'geojson', 'json', 'obj', 'stl', 'glb', 'tif', 'tiff', 'asc', 'zip'] }, { name: 'All files', extensions: ['*'] }];
+const ALL = [{ name: 'LAZ Viewer files', extensions: ['lazproj', 'laz', 'las', 'shp', 'dbf', 'geojson', 'json', 'obj', 'stl', 'glb', 'tif', 'tiff', 'asc', 'zip'] }, { name: 'All files', extensions: ['*'] }];
 
 function buildMenu() {
   const mac = process.platform === 'darwin';
@@ -42,7 +47,8 @@ function buildMenu() {
     ...(mac ? [{ role: 'appMenu' }] : []),
     { label: 'File', submenu: [
       { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: () => win && win.reload() },
-      { label: 'Open Files…', accelerator: 'CmdOrCtrl+O', click: () => openFiles(ALL) },
+      { label: 'Open Files or Project…', accelerator: 'CmdOrCtrl+O', click: () => openFiles(ALL) },
+      { label: 'Save Project…', accelerator: 'CmdOrCtrl+S', click: () => send('save-project') },
       { label: 'Get Data for an Area…', accelerator: 'CmdOrCtrl+G', click: () => send('fetch') },
       { type: 'separator' },
       { label: 'Import Flood Model Results…', click: () => openFiles([{ name: 'Flood rasters', extensions: ['tif', 'tiff', 'asc', 'zip'] }]) },
