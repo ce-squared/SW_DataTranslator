@@ -75,13 +75,13 @@ export function installProject(C) {
       document.querySelectorAll('aside input[id], aside select[id]').forEach(e => { if (NO_SAVE.test(e.id) || /file|password|search/.test(e.type)) return; ui[e.id] = e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value; });
       const ctx = S.layers.filter(l => l.kind === 'context').map(L => ({ id: L.id, name: L.name, color: L.color, visible: L.visible, note: L.note, geo: geoms(L.object) }));
       const pl = S.layers.find(l => l.kind === 'points'), pts = pl ? { visible: pl.visible, pos: pl.object.geometry.attributes.position.array, cls: pl.object.userData.cls || null } : null;
-      const props = S.layers.filter(l => l.kind === 'proposal').map(L => ({ name: L.name, color: L.color, visible: L.visible, up: L.up, unit: L.unit, p: L.object.position.toArray(), q: L.object.quaternion.toArray(), s: L.object.scale.toArray(), geo: geoms(L.raw).filter(g => g.type === 'mesh') }));
+      const props = S.layers.filter(l => l.kind === 'proposal' && !l.lot).map(L => ({ name: L.name, color: L.color, visible: L.visible, up: L.up, unit: L.unit, p: L.object.position.toArray(), q: L.object.quaternion.toArray(), s: L.object.scale.toArray(), geo: geoms(L.raw).filter(g => g.type === 'mesh') }));
       const env = S.layers.find(l => l.kind === 'envelope'), titles = S.shp.titles || [];
       const state = { format: PROJECT_FORMAT, app: 'LAZ Viewer', version: window.lazDesktop?.version ? await window.lazDesktop.version() : 'browser', saved: new Date().toISOString(), hasSource: withSrc,
         meta: S.meta, lidarRef: S.lidarRef || null, ptsName: S.ptsName || null, roof: S.roof, veg: S.veg, roofMethod: S.roofMethod || null, detail: S.detail, hole: S.hole, terrain: S.terrain, shp: S.shp,
         sun: S.sun, shade: S.shade, tree: S.tree, treeShade: S.treeShade, site: S.site.map(p => titles.indexOf(p)).filter(i => i >= 0), envelope: env ? { visible: env.visible } : null,
         context: ctx, points: pts && pts.cls ? pts : null, proposals: props, views: S.views.map(v => ({ name: v.name, pos: v.pos.toArray(), tgt: v.tgt.toArray(), fov: v.fov, eye: !!v.eye })),
-        camera: { pos: camera.position.toArray(), tgt: controls.target.toArray(), fov: camera.fov }, ui, extras: C.X.snapshot(), source: withSrc ? S.pts : null };
+        camera: { pos: camera.position.toArray(), tgt: controls.target.toArray(), fov: camera.fov }, ui, extras: C.X.snapshot(), lots: C.LOTS.snapshot(), source: withSrc ? S.pts : null };
       const json = pack(state); files.unshift({ name: 'project.json', data: new TextEncoder().encode(JSON.stringify(json)) });
       const blob = await zipDeflate(files, (k, n) => (k % 8 === 1 ? busy(`Compressing the project… ${Math.round(100 * k / n)}%`) : null));
       const name = ($('expTitle').value.trim() || S.meta.name || 'project').replace(/[^\w\- ]+/g, '_').trim() + '.lazproj';
@@ -97,7 +97,7 @@ export function installProject(C) {
       if (raw.format > PROJECT_FORMAT) throw new Error(`it was saved by a newer version of LAZ Viewer (${raw.version}). Update the app to open it`);
       const P = unpacker(files)(raw);
       // clear what is open
-      C.X.clearAll(); S.layers.slice().forEach(C.removeLayer); S.site = []; S.views = [];
+      C.X.clearAll(); C.LOTS.clear(); S.layers.slice().forEach(C.removeLayer); S.site = []; S.views = [];
       // state the model is built on
       Object.assign(S.sun, P.sun || {}); Object.assign(S.shade, P.shade || {}); Object.assign(S.tree, P.tree || {}); S.treeShade = P.treeShade !== false;
       S.roof = P.roof || S.roof; S.veg = P.veg || S.veg; S.roofMethod = P.roofMethod || undefined; S.detail = P.detail || S.detail; S.hole = P.hole || null; S.terrain = P.terrain || null; S.acc = null;
@@ -118,7 +118,7 @@ export function installProject(C) {
       for (const c of P.context) { const L = S.layers.find(l => l.kind === 'context' && l.id === c.id); if (!L) continue; L.visible = c.visible; if (c.color && L.color) { L.color = c.color; L.object.traverse(o => { if (o.isMesh || o.isPoints || o.isLine) o.material.color.set(c.color); }); } }
       { const pl = S.layers.find(l => l.kind === 'points'); if (pl && P.points) pl.visible = !!P.points.visible; }
       S.layers.forEach(C.applyVis);
-      await C.X.restore(P.extras || {});
+      await C.X.restore(P.extras || {}); C.LOTS.restore(P.lots);
       S.views = (P.views || []).map(v => ({ name: v.name, pos: new THREE.Vector3().fromArray(v.pos), tgt: new THREE.Vector3().fromArray(v.tgt), fov: v.fov, eye: v.eye })); C.renderViews();
       if (P.camera) { camera.position.fromArray(P.camera.pos); controls.target.fromArray(P.camera.tgt); camera.fov = P.camera.fov; camera.updateProjectionMatrix(); controls.update(); }
       C.renderLayers(); C.updateSun(); dirty();

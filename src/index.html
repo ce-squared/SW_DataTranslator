@@ -64,7 +64,7 @@
   .mbox { background: #fff; border-radius: 10px; padding: 20px 24px; width: 560px; max-width: 94%; max-height: 92%; overflow: auto; box-shadow: 0 12px 40px #0004; }
   .mbox h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); margin: 14px 0 4px; font-weight: 600; }
   label.ck { width: auto !important; color: inherit !important; font-size: 13px !important; flex: 1; }
-  .tabs button { padding: 5px 4px; }
+  .tabs { gap: 4px; } .tabs button { padding: 5px 2px; font-size: 12px; white-space: nowrap; }
   .north { position: absolute; right: 14px; top: 12px; font-size: 11px; color: var(--mute); text-align: right; }
 </style>
 </head>
@@ -76,7 +76,7 @@
   <div class="sub" id="ctxCap"></div>
   <div class="row"><button id="installBtn" hidden style="flex:1">Install as desktop app</button></div>
   <div class="row"><button id="fetchBtn" style="flex:1">Get data for an area…</button></div>
-  <div class="row"><button id="addBtn" class="primary" style="flex:1">Add layer…</button><input id="file" type="file" multiple hidden accept=".lazproj,.glb,.gltf,.obj,.stl,.bin,.laz,.las,.shp,.dbf,.geojson,.json,.tif,.tiff,.asc,.zip,.prj,.vrt"></div>
+  <div class="row"><button id="addBtn" class="primary" style="flex:1">Add layer…</button><input id="file" type="file" multiple hidden accept=".lazproj,.dxf,.glb,.gltf,.obj,.stl,.bin,.laz,.las,.shp,.dbf,.geojson,.json,.tif,.tiff,.asc,.zip,.prj,.vrt"></div>
   <div class="row"><button id="prjOpen" style="flex:1">Open project…</button><button id="prjSave" style="flex:1">Save project…</button><input id="prjFile" type="file" hidden accept=".lazproj"></div>
   <div class="row"><label class="ck" title="Adds the cleaned LiDAR points for the detailed area, so model rules can be changed after reopening with no download. Not needed for models made with Get data for an area: the file records where the LiDAR came from and can fetch it again."><input type="checkbox" id="prjSrc"> Include source LiDAR in the project file</label></div>
   <p class="hint">Or drag files onto the view. Context: a classified <b>.laz</b> or <b>.las</b> tile, plus optional LINZ building outlines and property boundaries and OpenStreetMap buildings (<b>.shp</b>+<b>.dbf</b> or <b>.geojson</b>). Proposals: <b>.obj .stl .glb</b>.</p>
@@ -104,7 +104,7 @@
   <div id="inputs"></div>
   <div id="shpAsk" hidden class="hint">What is <b id="shpAskName"></b>? <button id="shpO">Building outlines</button> <button id="shpT">Property titles</button></div>
 
-  <div class="tabs"><button data-tabbtn="model" class="on">Model</button><button data-tabbtn="shade">Shading</button><button data-tabbtn="water">Water</button></div>
+  <div class="tabs"><button data-tabbtn="model" class="on">Model</button><button data-tabbtn="props">Proposals</button><button data-tabbtn="shade">Shading</button><button data-tabbtn="water">Water</button></div>
   <section data-tab="model">
     <h2>Layers</h2>
     <div id="layers"></div>
@@ -229,6 +229,23 @@
     </div>
     <p class="hint">Uses the current view. The time stamp and bar follow the flood layer while it is shown.</p>
   </section>
+  <section data-tab="props" class="tabhide">
+    <h2>Proposed lots</h2>
+    <div class="row"><button id="lotImport" class="primary" style="flex:1">Import boundaries (DXF)…</button><input id="lotFile" type="file" hidden accept=".dxf"></div>
+    <div class="row"><label>Coordinates</label><select id="lotCrs"><option value="auto" selected>Work it out</option><option value="eden">Mount Eden 2000</option><option value="nztm">NZTM2000</option></select><select id="lotUnit" style="flex:none;width:74px" title="Drawing units"><option value="auto" selected>Auto</option><option value="m">Metres</option><option value="mm">mm</option></select></div>
+    <p class="hint" id="lotNone">Lots are read from closed polylines in a text DXF saved in survey coordinates (Mount Eden 2000 or NZTM2000, metres). DWG files cannot be read: use Save As DXF. Text inside a lot becomes its name. An outline around the other lots is taken as the parent site and left out.</p>
+    <div id="lotList"></div>
+    <div id="lotTools" hidden>
+      <div class="row"><button id="lotRulesAll" style="flex:1">Rules and massing for all lots…</button><button id="lotClear" style="flex:none" title="Remove all lots">Clear</button></div>
+      <div class="row"><label class="ck"><input type="checkbox" id="lotShowB" checked> Lots</label><label class="ck"><input type="checkbox" id="lotShowS" checked> Setbacks</label><label class="ck"><input type="checkbox" id="lotShowE" checked> Envelope</label></div>
+      <div style="overflow:auto"><table id="lotStats" style="font-size:11px;border-collapse:separate;border-spacing:6px 2px;white-space:nowrap;margin-top:6px"></table></div>
+      <p class="hint">Areas in m². The envelope is the most that height, recession planes and setbacks allow. The complying mass is that envelope cut back to the coverage, floor area ratio and storeys entered, in whole storeys. It is a test of the standards as you typed them, not a design and not a statement of what the plan permits. The mass lists under Layers in the Model tab and casts shade as a proposal.</p>
+    </div>
+  </section>
+  <section data-tab="props" class="tabhide">
+    <h2>Designed buildings</h2>
+    <p class="hint" style="margin-top:0">Use "Add layer…" to bring in a building model (.obj, .stl, .glb). It lists under Layers in the Model tab, where you can select, move and turn it.</p>
+  </section>
   <section data-tab="model">
     <h2>Map layers</h2>
     <div class="row"><input id="mlSearch" type="search" placeholder="Search: flood, LUC, soil, stormwater…" style="flex:1"></div>
@@ -273,6 +290,34 @@
   <div id="wmark" hidden>INDICATIVE ONLY · not a hydraulic model</div>
   <div id="toast" hidden></div>
   <div id="busy" hidden><div id="busyMsg"></div></div>
+  <div id="lotDlg" class="modal" hidden><div class="mbox" style="width:660px">
+    <h2 id="lotDlgTitle" style="font-size:16px;color:var(--ink);letter-spacing:0;text-transform:none">Rules and massing</h2>
+    <div style="display:flex;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:260px">
+        <div class="row"><select id="lotPreset" style="flex:1"></select><button id="lotPresetDel" class="x" title="Delete this saved rule set">×</button></div>
+        <h3>Height and recession planes</h3>
+        <div class="row"><label>Max height</label><input id="lr_maxH" type="number" step="0.1" placeholder="from the plan"><span class="note">m above ground</span></div>
+        <div class="row"><label>Recession</label><input id="lr_rpH" type="number" step="0.1" placeholder="height"><span class="note">m, then</span><input id="lr_rpA" type="number" step="1" placeholder="angle"><span class="note">°</span></div>
+        <div class="row"><label>Applies to</label><label class="ck"><input type="checkbox" id="lr_rpFront"> Front</label><label class="ck"><input type="checkbox" id="lr_rpSide"> Side</label><label class="ck"><input type="checkbox" id="lr_rpRear"> Rear</label></div>
+        <h3>Setbacks</h3>
+        <div class="row"><label>Front</label><input id="lr_sbFront" type="number" step="0.1" placeholder="0"><span class="note">m</span><label style="width:auto">Side</label><input id="lr_sbSide" type="number" step="0.1" placeholder="0"><span class="note">m</span></div>
+        <div class="row"><label>Rear</label><input id="lr_sbRear" type="number" step="0.1" placeholder="0"><span class="note">m</span></div>
+        <h3>Complying mass</h3>
+        <div class="row"><label>Coverage</label><input id="lr_coverage" type="number" step="1" placeholder="no limit"><span class="note">% of lot</span></div>
+        <div class="row"><label>Floor area ratio</label><input id="lr_far" type="number" step="0.05" placeholder="no limit"><span class="note">GFA ÷ lot area</span></div>
+        <div class="row"><label>Storeys</label><input id="lr_storeys" type="number" step="1" min="1"><span class="note">at</span><input id="lr_floorH" type="number" step="0.1" min="2.2"><span class="note">m each</span></div>
+        <div class="row"><label class="ck" title="Floor levels step down with the ground instead of sitting on one platform. Use on sloping lots."><input type="checkbox" id="lr_split"> Split level, stepping every</label><input id="lr_splitStep" type="number" step="0.1" min="0.3" style="max-width:64px"><span class="note">m</span></div>
+      </div>
+      <div style="flex:0 0 280px">
+        <svg id="lotPlan" width="280" height="200" style="background:#faf9f6;border:1px solid var(--line);border-radius:6px"></svg>
+        <p class="hint" id="lotPlanNote"></p>
+        <div class="row" id="lr_allRow"><label class="ck"><input type="checkbox" id="lr_all"> Apply these rules to every lot</label></div>
+        <div class="row"><input id="lotPresetName" type="text" placeholder="Name, e.g. plan and zone" style="flex:1"><button id="lotPresetSave" style="flex:none">Save rule set</button></div>
+        <p class="hint">Enter every value from the plan that applies to the site. Height and recession planes are measured from the LiDAR ground. Recession planes that change with compass direction are not handled: enter the tightest, or check by hand.</p>
+      </div>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="lotDlgCancel" style="flex:none">Cancel</button><button id="lotDlgOk" class="primary" style="flex:none">Build</button></div>
+  </div></div>
   <div id="study" class="modal" hidden><div class="mbox">
     <h2 style="font-size:16px;color:var(--ink);letter-spacing:0;text-transform:none">Shadow study</h2>
     <h3>Dates</h3>

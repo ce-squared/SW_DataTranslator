@@ -39,7 +39,7 @@ async function openFiles(filters) {
   const files = []; for (const p of r.filePaths) files.push({ name: path.basename(p), data: new Uint8Array(await fsp.readFile(p)) });
   send('open-files', files);
 }
-const ALL = [{ name: 'LAZ Viewer files', extensions: ['lazproj', 'laz', 'las', 'shp', 'dbf', 'geojson', 'json', 'obj', 'stl', 'glb', 'tif', 'tiff', 'asc', 'zip'] }, { name: 'All files', extensions: ['*'] }];
+const ALL = [{ name: 'LAZ Viewer files', extensions: ['lazproj', 'dxf', 'laz', 'las', 'shp', 'dbf', 'geojson', 'json', 'obj', 'stl', 'glb', 'tif', 'tiff', 'asc', 'zip'] }, { name: 'All files', extensions: ['*'] }];
 
 function buildMenu() {
   const mac = process.platform === 'darwin';

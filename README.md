@@ -44,6 +44,10 @@ API keys for council and LRIS data services are typed into the app by each user 
 
 `File > Save Project` writes a `.lazproj` file: a zip archive with `project.json` and the model's number arrays as raw binary. It holds the built model, proposals, site and envelope inputs, views, sun and shade settings, flood layers, map layers and pipe networks, so it opens the same on any computer without downloading or reprocessing. Ticking "Include source LiDAR" adds the cleaned points so model rules can still be changed. API keys are never saved in it. Embedded council and Manaaki Whenua layers are copies: check the licence terms before sending a project outside the studio.
 
+## Proposed lots
+
+The Proposals tab imports lot boundaries from a text DXF (closed polylines, or lines that join into loops) in Mount Eden 2000 or NZTM2000. Each lot gets a permitted envelope (height limit, recession planes, setbacks) and a complying mass (the envelope cut back to site coverage, floor area ratio and storeys). All standards are typed in by the user and can be saved as named rule sets; the app holds no district plan rules. DWG is not supported: save as DXF.
+
 ## Layout
 
 | Path | What it is |
@@ -52,6 +56,7 @@ API keys for council and LRIS data services are typed into the app by each user 
 | `src/terrain.js` | Terrain grid for the whole area and the simplified wider-area model |
 | `src/flood.js` | GeoTIFF/BigTIFF and ASC readers, flow paths and ponding, rain-on-grid solver |
 | `src/extras.js` | Flood display, pipe networks, time stamp, shadow study setup, frame and video export |
+| `src/lots.js` | Proposed lots: DXF import, envelopes, complying mass |
 | `src/project.js` | Project files (.lazproj): save and open |
 | `src/video.js` | MP4 (H.264) encoding, WebM fallback |
 | `src/main.js` | Viewer, layers, sun, site and envelope, exports, data download |

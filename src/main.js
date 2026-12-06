@@ -17,6 +17,7 @@ import appIcon from './icon.png';
 import { buildClay, toOBJ, ROOF_PRESETS } from './process.js';
 import { newAcc, terrainGrid, buildCoarse, splitDetail } from './terrain.js';
 import { installProject } from './project.js';
+import { installLots } from './lots.js';
 import { installExtras } from './extras.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -344,6 +345,7 @@ async function handleFiles(files) {
     try {
       const ext = f.name.split('.').pop().toLowerCase();
       if (ext === 'lazproj') { await PRJ.openProject(f); return; }
+      if (ext === 'dxf') { await LOTS.importDxf(f); continue; }
       if (ext === 'bin') loadPoints(await f.arrayBuffer());
       else if (ext === 'glb' && /_clay\.glb$/i.test(f.name)) await loadContext(await f.arrayBuffer(), f.name);
       else if (ext === 'glb' && !S.layers.some(l => l.kind === 'context')) await loadContext(await f.arrayBuffer(), f.name);
@@ -987,5 +989,6 @@ function toggleSide(force) {
 $('sideBtn').onclick = () => toggleSide();
 window.addEventListener('keydown', e => { if (e.key === '\\' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); toggleSide(); } });
 const X = installExtras({ S, THREE, scene, world, camera, controls, renderer, sun, dirty, busy, toast, saveFile, zipStore, el, $, updateSun, sunTimes, fmtTime, renderFrame, keyItems, drawKey, drawNorth, northAngle, groundAt, fromNZTM, toNZTM, renderLayers, renderKey, installContext, removeLayer, desktopApi, curlTo, readBuf, nztmToLatLon, latLonToNztm, readShpPolys: readShp, readDbf, clay, applyVis, tzOffsetMin, sunPosition, stamp, frameAll, fitShadow, handleFiles: (f) => handleFiles(f), exportPNG: () => exportPNG(), openFetch: () => openFetch(), loadDemo: () => loadDemo(), toggleSide: () => toggleSide() });
-const PRJ = installProject({ S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
-window.__app = { X, PRJ, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
+const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab });
+const PRJ = installProject({ LOTS, S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
+window.__app = { X, PRJ, LOTS, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
