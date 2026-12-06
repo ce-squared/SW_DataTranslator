@@ -1,13 +1,15 @@
-// LAZ Viewer desktop shell. The app itself is the single page in dist/index.html; this file gives it a window,
+// SW Data Translator (formerly LAZ Viewer) desktop shell. The app itself is the single page in dist/index.html; this file gives it a window,
 // menus, and the few things a web page cannot do: save downloads to disk and read files it has saved.
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell, net, clipboard } = require('electron');
 const path = require('path'), fs = require('fs'), fsp = fs.promises, os = require('os');
 
 let win = null;
 // Some public data services (OpenStreetMap's Overpass in particular) refuse requests that do not say which app is asking.
-const UA = `LAZ-Viewer/${app.getVersion()} (Studio Wainui desktop app)`;
+const UA = `SW-Data-Translator/${app.getVersion()} (Studio Wainui desktop app)`;
+// Keep settings, API keys and saved rule sets where earlier versions (named LAZ Viewer) kept them.
+app.setPath('userData', path.join(app.getPath('appData'), 'LAZ Viewer'));
 const DATA = path.join(os.homedir(), 'LAZ Viewer');
-// The page may only touch files inside ~/LAZ Viewer and the temp folder.
+// The page may only touch files inside the data folder (~/LAZ Viewer, kept under its old name so downloaded tiles are reused) and the temp folder.
 function safe(p) {
   const r = path.resolve(String(p)), ok = [DATA, os.tmpdir()].some(root => r === root || r.startsWith(root + path.sep));
   if (!ok) throw new Error('Path is outside the LAZ Viewer data folder: ' + r);
@@ -16,7 +18,7 @@ function safe(p) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1500, height: 950, minWidth: 1000, minHeight: 650, backgroundColor: '#f3f2ee', title: 'LAZ Viewer',
+    width: 1500, height: 950, minWidth: 1000, minHeight: 650, backgroundColor: '#f3f2ee', title: 'SW Data Translator',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
@@ -29,7 +31,7 @@ function createWindow() {
 }
 // A project file opened from Finder or Explorer (double-click, or dropped on the app icon)
 let pendingOpen = process.argv.slice(1).find(a => /\.lazproj$/i.test(a)) || null;
-async function sendFile(p) { try { send('open-files', [{ name: path.basename(p), data: new Uint8Array(await fsp.readFile(p)) }]); } catch (e) { dialog.showErrorBox('LAZ Viewer', 'Could not open ' + p + ': ' + e.message); } }
+async function sendFile(p) { try { send('open-files', [{ name: path.basename(p), data: new Uint8Array(await fsp.readFile(p)) }]); } catch (e) { dialog.showErrorBox('SW Data Translator', 'Could not open ' + p + ': ' + e.message); } }
 app.on('open-file', (e, p) => { e.preventDefault(); if (!/\.lazproj$/i.test(p)) return; if (win && !win.webContents.isLoading()) sendFile(p); else { pendingOpen = p; if (app.isReady() && !win) createWindow(); } });
 const send = (cmd, payload) => { if (win) win.webContents.send('menu', cmd, payload); };
 
@@ -39,7 +41,7 @@ async function openFiles(filters) {
   const files = []; for (const p of r.filePaths) files.push({ name: path.basename(p), data: new Uint8Array(await fsp.readFile(p)) });
   send('open-files', files);
 }
-const ALL = [{ name: 'LAZ Viewer files', extensions: ['lazproj', 'dxf', 'laz', 'las', 'shp', 'dbf', 'geojson', 'json', 'obj', 'stl', 'glb', 'tif', 'tiff', 'asc', 'zip'] }, { name: 'All files', extensions: ['*'] }];
+const ALL = [{ name: 'SW Data Translator files', extensions: ['lazproj', 'dxf', 'laz', 'las', 'shp', 'dbf', 'geojson', 'json', 'obj', 'stl', 'glb', 'tif', 'tiff', 'asc', 'zip'] }, { name: 'All files', extensions: ['*'] }];
 
 function buildMenu() {
   const mac = process.platform === 'darwin';

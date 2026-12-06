@@ -362,8 +362,11 @@ async function handleFiles(files) {
 // ------------------------------------------------------------------ layers UI
 function renderLayers() {
   renderKey();
-  const box = $('layers'); box.replaceChildren();
-  for (const L of S.layers) {
+  const box = $('layers'); box.replaceChildren(); S.layerShut = S.layerShut || {}; let lastG = null;
+  const groupOf = (L) => L.kind === 'context' || L.kind === 'points' ? 'Context model' : 'Proposals and site', order = (L) => groupOf(L) === 'Context model' ? 0 : 1;
+  for (const L of S.layers.slice().sort((p, q) => order(p) - order(q))) {
+    const G = groupOf(L); if (G !== lastG) { lastG = G; const n = S.layers.filter(x => groupOf(x) === G), h = el('div', { className: 'lgroup' + (S.layerShut[G] ? ' shut' : '') }, el('span', { textContent: G }), el('span', { className: 'note', textContent: `${n.filter(x => x.visible).length} of ${n.length} shown` })); h.onclick = () => { S.layerShut[G] = !S.layerShut[G]; renderLayers(); }; box.append(h); }
+    if (S.layerShut[G]) continue;
     const row = el('div', { className: 'layer' + (S.selected === L ? ' sel' : '') });
     const vis = el('input', { type: 'checkbox', checked: L.visible, title: 'Show / hide' });
     vis.onchange = () => { L.visible = vis.checked; applyVis(L); if (S.selected === L && !L.visible) select(null); dirty(); };
@@ -511,7 +514,9 @@ $('shadeAdd').oninput = e => { S.shade.add = e.target.value; renderKey(); dirty(
 $('shadeBeyond').oninput = e => { S.shade.beyond = e.target.value; renderKey(); dirty(); };
 $('keyOn').onchange = e => { S.shade.key = e.target.checked; renderKey(); };
 $('crisp').oninput = e => { S.shade.crisp = +e.target.value; applyCrisp(); };
-document.querySelectorAll('[data-tabbtn]').forEach(b => b.onclick = () => { document.querySelectorAll('[data-tabbtn]').forEach(x => x.classList.toggle('on', x === b)); document.querySelectorAll('[data-tab]').forEach(sec => sec.classList.toggle('tabhide', sec.dataset.tab !== b.dataset.tabbtn)); });
+// Tools: a toolbar button shows its settings in the panel; clicking the active one again returns to the project summary.
+function showTool(name) { document.querySelectorAll('[data-tabbtn]').forEach(x => x.classList.toggle('on', x.dataset.tabbtn === name)); document.querySelectorAll('[data-tab]').forEach(sec => sec.classList.toggle('tabhide', sec.dataset.tab !== name)); $('infoPane').hidden = !!name; S.tool = name || null; $('toolPane').scrollTop = 0; if (document.body.classList.contains('collapsed') && name) toggleSide(false); }
+document.querySelectorAll('[data-tabbtn]').forEach(b => b.onclick = () => showTool(b.classList.contains('on') ? null : b.dataset.tabbtn));
 
 // ------------------------------------------------------------------ views
 function frameAll() {
@@ -863,7 +868,7 @@ async function exportDiagramSet() {
     const stmt = ['METHODOLOGY STATEMENT (draft for the shading diagram producer to complete and confirm)', '',
       'a. Prepared by: [NAME], [QUALIFICATIONS], [COMPANY]',
       'b. Prepared in accordance with UDIA Practice Note 1: Shading Description: [CONFIRM]',
-      'c. Software: LAZ Viewer (bespoke browser/desktop tool built on three.js), sun position computed from latitude/longitude and NZ local time.',
+      'c. Software: SW Data Translator (Studio Wainui tool built on three.js), sun position computed from latitude/longitude and NZ local time.',
       'd. Information and inputs:',
       `   - Terrain and context: ${S.meta.source || 'LiDAR point cloud'}${geo.captured ? ', captured ' + geo.captured : ''}, LINZ via OpenTopography (CC BY 4.0). Coordinates NZTM2000, heights NZVD2016.`,
       `   - Roof planes fitted to the LiDAR building returns${rep.roof_fit_rms_m != null ? ' (RMS fit ' + rep.roof_fit_rms_m + ' m)' : ''}; walls, parapets, verandahs, ground under buildings and tree undersides are partly inferred.`,
@@ -912,12 +917,12 @@ $('fLinks').onclick = () => {                                     // browser fal
 async function runProc(d, cmd, args) {
   return new Promise((res, rej) => { const p = d.childProcess.spawn(cmd, args); let err = ''; p.stderr.on('data', c => { err += c; }); p.on('error', rej); p.on('exit', code => code === 0 ? res() : rej(new Error(`${cmd} failed (${code}): ${err.slice(0, 300)}`))); });
 }
-async function curlTo(d, url, path) { if (d.download) return d.download(url, path); await runProc(d, 'curl', ['-L', '-f', '-sS', '-A', 'LAZ-Viewer/0.2 (Studio Wainui)', '--retry', '2', '--connect-timeout', '20', '-o', path, url]); }
+async function curlTo(d, url, path) { if (d.download) return d.download(url, path); await runProc(d, 'curl', ['-L', '-f', '-sS', '-A', 'SW-Data-Translator/0.5 (Studio Wainui)', '--retry', '2', '--connect-timeout', '20', '-o', path, url]); }
 async function readBuf(d, path) { const u = await d.fs.readFile(path); return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength); }
 $('fFind').onclick = async () => {
   const d = await desktopApi(); if (!d) return; const b = fetchBox(); if (!b) return toast('Enter a location: latitude, longitude or NZTM easting, northing.', 7000);
   try {
-    const st = d.permissions ? await d.permissions.state('full-access') : 'granted'; if (st !== 'granted') { const r = await d.permissions.request(['full-access']); if (r['full-access'] !== 'granted') return toast('LAZ Viewer needs file and download access to fetch data. You can allow it in the app\'s Permissions.', 8000); }
+    const st = d.permissions ? await d.permissions.state('full-access') : 'granted'; if (st !== 'granted') { const r = await d.permissions.request(['full-access']); if (r['full-access'] !== 'granted') return toast('SW Data Translator needs file and download access to fetch data. You can allow it in the app\'s Permissions.', 8000); }
     await busy('Finding LiDAR datasets for this area…');
     const tmp = (await d.os.tmpdir()).replace(/\\/g, '/') + '/lazviewer_catalog.json'; await curlTo(d, catalogUrl(b), tmp);
     const list = parseCatalog(JSON.parse(await d.fs.readFile(tmp, 'utf8'))); S.fetchList = list;
@@ -977,7 +982,7 @@ $('fGo').onclick = async () => {
     S.pts = mergePoints(parts); S.acc = acc; S.hole = dbox ? [0, 0, det, det] : null; S.terrain = terrainGrid(acc); S.ptsName = `${name}.laz`; S.lidarRef = ref; S.site = []; drawSite();
     await rebuild(true); $('fetchPanel').hidden = true;
     const nets = await X.fetchSavedNetworks(false).catch(() => null);
-    toast(`Loaded ${urls.length} LiDAR tile(s), ${polys.outlines.length} building outlines and ${polys.titles.length} property titles${nets && nets.got.length ? ', plus ' + nets.got.length + ' network layer(s)' : ''}. Files saved in ${dir}.${nets && nets.needKey.length ? ' Add your API key for ' + nets.needKey.join(', ') + ' (Water tab, Saved layers) to get its pipe layers.' : ''}`, 13000);
+    toast(`Loaded ${urls.length} LiDAR tile(s), ${polys.outlines.length} building outlines and ${polys.titles.length} property titles${nets && nets.got.length ? ', plus ' + nets.got.length + ' network layer(s)' : ''}. Files saved in ${dir}.${nets && nets.needKey.length ? ' Add your API key for ' + nets.needKey.join(', ') + ' (Map layers tool, Add a layer) to get its pipe layers.' : ''}`, 13000);
   } catch (e) { toast('Download failed: ' + e.message, 10000); } finally { await busy(''); }
 };
 
@@ -989,6 +994,31 @@ function toggleSide(force) {
 $('sideBtn').onclick = () => toggleSide();
 window.addEventListener('keydown', e => { if (e.key === '\\' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); toggleSide(); } });
 const X = installExtras({ S, THREE, scene, world, camera, controls, renderer, sun, dirty, busy, toast, saveFile, zipStore, el, $, updateSun, sunTimes, fmtTime, renderFrame, keyItems, drawKey, drawNorth, northAngle, groundAt, fromNZTM, toNZTM, renderLayers, renderKey, installContext, removeLayer, desktopApi, curlTo, readBuf, nztmToLatLon, latLonToNztm, readShpPolys: readShp, readDbf, clay, applyVis, tzOffsetMin, sunPosition, stamp, frameAll, fitShadow, handleFiles: (f) => handleFiles(f), exportPNG: () => exportPNG(), openFetch: () => openFetch(), loadDemo: () => loadDemo(), toggleSide: () => toggleSide() });
+// ------------------------------------------------------------------ panel behaviour: folding sections, the layers split, project summary, status bar
+{ const KEY = 'lazviewer.ui'; let ui = {}; try { ui = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* fresh */ } const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(ui)); } catch { /* storage unavailable */ } };
+  ui.shut = ui.shut || {}; document.querySelectorAll('aside section[data-tab] > h2, #xform > h2').forEach(h => { const id = h.textContent.trim().split('·')[0].trim(), sec = h.parentElement; if (ui.shut[id]) sec.classList.add('shut'); h.onclick = () => { sec.classList.toggle('shut'); ui.shut[id] = sec.classList.contains('shut'); keep(); }; });
+  const aside = document.querySelector('aside'), setSplit = (px) => { const H = aside.clientHeight || 600, v = Math.max(70, Math.min(H - 120, px)); aside.style.setProperty('--layers', v + 'px'); ui.layers = v / H; };
+  if (ui.layers > 0) requestAnimationFrame(() => setSplit(ui.layers * (aside.clientHeight || 600)));
+  $('split').addEventListener('pointerdown', e => { e.preventDefault(); const move = (ev) => setSplit(aside.getBoundingClientRect().bottom - ev.clientY - 4), up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); keep(); }; window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); });
+  $('startOpen').onclick = () => $('prjFile').click();
+  (async () => { const v = window.lazDesktop?.version ? 'Version ' + await window.lazDesktop.version() : 'Browser version'; $('stVer').textContent = v; $('startVer').textContent = v; })();
+}
+function renderInfo() {
+  if ($('infoPane').hidden || document.body.classList.contains('collapsed')) return;
+  const rows = (id, list) => { const box = $(id); box.replaceChildren(...list.filter(Boolean).map(([k, v, cls]) => el('div', { className: cls || '' }, el('span', { textContent: k }), el('span', { textContent: v })))); };
+  const m = S.meta, n = (v) => Math.round(v).toLocaleString('en-NZ'); $('stName').textContent = m ? `${m.name || 'Model'} · ${n(m.extent_m?.[0] || 0)} × ${n(m.extent_m?.[1] || 0)} m` : 'No model loaded';
+  if (!m) { rows('infoProject', [['Model', 'none loaded']]); rows('infoCrs', []); rows('infoHealth', []); return; }
+  const full = m.full_extent_m, props = S.layers.filter(l => l.kind === 'proposal' && !l.lot).length, F = S.flood?.sets?.length || 0, maps = (S.areas?.length || 0) + (S.nets?.length || 0);
+  rows('infoProject', [['Name', m.name || '–'], ['Detailed area', `${n(m.extent_m[0])} × ${n(m.extent_m[1])} m`], full ? ['Wider area', `${n(full[0])} × ${n(full[1])} m`] : null, ['LiDAR', m.geo?.captured ? `captured ${m.geo.captured}` : 'capture date not in the file'], S.lidarRef ? ['Source', S.lidarRef.datasetName] : null,
+    ['Proposals', `${props} building${props === 1 ? '' : 's'}, ${S.lots?.length || 0} lot${(S.lots?.length || 0) === 1 ? '' : 's'}`], ['Flood layers', String(F)], ['Map layers', String(maps)]]);
+  const o = S.origin || [0, 0]; rows('infoCrs', [['Horizontal', 'NZTM2000 (EPSG:2193), metres'], ['Model origin', `${n(o[0])} E, ${n(o[1])} N`], m.geo?.lat != null ? ['Centre', `${m.geo.lat.toFixed(5)}, ${m.geo.lon.toFixed(5)}`] : null, m.geo?.grid_convergence_deg != null ? ['Grid north', `${m.geo.grid_convergence_deg.toFixed(2)}° from true north`] : null, ['Heights', 'as in the LiDAR file; check its vertical datum'], ['DXF lots', 'Mount Eden 2000 or NZTM2000']]);
+  const ctx = S.layers.filter(l => l.kind === 'context').length, o2 = S.shp.outlines?.length, t2 = S.shp.titles?.length;
+  rows('infoHealth', [['Model', ctx ? `${ctx} layers built` : 'not built', ctx ? 'ok' : 'warn'], ['Model rules', S.pts ? 'can be changed' : S.lidarRef ? 'locked: LiDAR can be fetched again' : 'locked: saved without LiDAR', S.pts ? 'ok' : 'warn'], ['Outlines', o2 ? `${n(o2)} building outlines` : 'none: buildings from LiDAR alone', o2 ? 'ok' : 'warn'],
+    ['Titles', t2 ? `${n(t2)} property titles` : 'none: verandah, envelope and lot checks limited', t2 ? 'ok' : 'warn'], ['OpenStreetMap', S.shp.osm?.length ? `${n(S.shp.osm.length)} buildings` : 'not loaded', S.shp.osm?.length ? 'ok' : ''], ['Terrain grid', S.terrain ? 'yes: flood tools available' : 'none: indicative flood tools unavailable', S.terrain ? 'ok' : 'warn'],
+    ['Shadows', S.sun.on ? (S.shade.on ? 'on, coloured by source' : 'on') : 'off', '']]);
+}
+setInterval(renderInfo, 900);
 const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab });
+showTool(null);
 const PRJ = installProject({ LOTS, S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
-window.__app = { X, PRJ, LOTS, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
+window.__app = { X, PRJ, LOTS, showTool, renderInfo, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };

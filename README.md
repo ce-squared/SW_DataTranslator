@@ -1,4 +1,6 @@
-# LAZ Viewer
+# SW Data Translator
+
+Formerly LAZ Viewer.
 
 Clay context models from public LiDAR, for urban design, shading and flood communication. Built for Studio Wainui.
 

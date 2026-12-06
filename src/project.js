@@ -77,7 +77,7 @@ export function installProject(C) {
       const pl = S.layers.find(l => l.kind === 'points'), pts = pl ? { visible: pl.visible, pos: pl.object.geometry.attributes.position.array, cls: pl.object.userData.cls || null } : null;
       const props = S.layers.filter(l => l.kind === 'proposal' && !l.lot).map(L => ({ name: L.name, color: L.color, visible: L.visible, up: L.up, unit: L.unit, p: L.object.position.toArray(), q: L.object.quaternion.toArray(), s: L.object.scale.toArray(), geo: geoms(L.raw).filter(g => g.type === 'mesh') }));
       const env = S.layers.find(l => l.kind === 'envelope'), titles = S.shp.titles || [];
-      const state = { format: PROJECT_FORMAT, app: 'LAZ Viewer', version: window.lazDesktop?.version ? await window.lazDesktop.version() : 'browser', saved: new Date().toISOString(), hasSource: withSrc,
+      const state = { format: PROJECT_FORMAT, app: 'SW Data Translator', version: window.lazDesktop?.version ? await window.lazDesktop.version() : 'browser', saved: new Date().toISOString(), hasSource: withSrc,
         meta: S.meta, lidarRef: S.lidarRef || null, ptsName: S.ptsName || null, roof: S.roof, veg: S.veg, roofMethod: S.roofMethod || null, detail: S.detail, hole: S.hole, terrain: S.terrain, shp: S.shp,
         sun: S.sun, shade: S.shade, tree: S.tree, treeShade: S.treeShade, site: S.site.map(p => titles.indexOf(p)).filter(i => i >= 0), envelope: env ? { visible: env.visible } : null,
         context: ctx, points: pts && pts.cls ? pts : null, proposals: props, views: S.views.map(v => ({ name: v.name, pos: v.pos.toArray(), tgt: v.tgt.toArray(), fov: v.fov, eye: !!v.eye })),
@@ -92,9 +92,9 @@ export function installProject(C) {
 
   async function openProject(file) {
     try {
-      await busy('Opening the project…'); const files = await unzip(await file.arrayBuffer()); if (!files['project.json']) throw new Error('this is not a LAZ Viewer project file');
+      await busy('Opening the project…'); const files = await unzip(await file.arrayBuffer()); if (!files['project.json']) throw new Error('this is not a project file file');
       const raw = JSON.parse(new TextDecoder().decode(files['project.json'])); if (!(raw.format >= 1)) throw new Error('unrecognised project file');
-      if (raw.format > PROJECT_FORMAT) throw new Error(`it was saved by a newer version of LAZ Viewer (${raw.version}). Update the app to open it`);
+      if (raw.format > PROJECT_FORMAT) throw new Error(`it was saved by a newer version of SW Data Translator (${raw.version}). Update the app to open it`);
       const P = unpacker(files)(raw);
       // clear what is open
       C.X.clearAll(); C.LOTS.clear(); S.layers.slice().forEach(C.removeLayer); S.site = []; S.views = [];
@@ -122,7 +122,7 @@ export function installProject(C) {
       S.views = (P.views || []).map(v => ({ name: v.name, pos: new THREE.Vector3().fromArray(v.pos), tgt: new THREE.Vector3().fromArray(v.tgt), fov: v.fov, eye: v.eye })); C.renderViews();
       if (P.camera) { camera.position.fromArray(P.camera.pos); controls.target.fromArray(P.camera.tgt); camera.fov = P.camera.fov; camera.updateProjectionMatrix(); controls.update(); }
       C.renderLayers(); C.updateSun(); dirty();
-      const when = new Date(P.saved); toast(`Opened ${file.name}: saved ${when.toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' })} with LAZ Viewer ${P.version}. ${S.pts ? 'Source LiDAR included, so model rules can be changed.' : S.lidarRef ? 'The model is as built when saved. To change model rules, use "Fetch the LiDAR again" in the Model tab.' : 'The model is as built when saved; model rules cannot be changed in this project.'}`, 10000);
+      const when = new Date(P.saved); toast(`Opened ${file.name}: saved ${when.toLocaleDateString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric' })} with version ${P.version}. ${S.pts ? 'Source LiDAR included, so model rules can be changed.' : S.lidarRef ? 'The model is as built when saved. To change model rules, use "Fetch the LiDAR again" in the Model tool.' : 'The model is as built when saved; model rules cannot be changed in this project.'}`, 10000);
     } catch (e) { console.error(e); toast('Could not open the project: ' + (e.message || e), 10000); } finally { await busy(''); }
   }
   $('prjSave').onclick = saveProject; $('prjOpen').onclick = () => $('prjFile').click();

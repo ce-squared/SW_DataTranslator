@@ -1,4 +1,4 @@
-// LAZ Viewer v0.2 additions: flood (model import, flow paths, rain simulation), pipe networks, time stamp and day bar,
+// SW Data Translator (formerly LAZ Viewer) v0.2 additions: flood (model import, flow paths, rain simulation), pipe networks, time stamp and day bar,
 // shadow study setup, frame and video export, desktop-app menu hooks. Wired into main.js through installExtras(ctx).
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -353,8 +353,8 @@ export function installExtras(C) {
     if (!$('nwAuto').checked || !S.meta) return; const got = [], failed = [], keys = new Set(), todo = allSources().filter(covers);
     for (const sc of todo) { await busy(`Checking saved council and land layers… ${sc.name}`); try { const n = await fetchLayer(sc, true); if (n) got.push(sc.name); else srcState.set(srcId(sc), 'none'); } catch (e) { if (e.needKey) { keys.add(e.needKey); srcState.set(srcId(sc), 'key'); } else { failed.push(sc.name); srcState.set(srcId(sc), 'failed'); } } }
     renderAvail();
-    await busy(''); const res = { got, failed, needKey: [...keys] }; { const hid = S.areas.filter(a => !a.visible && a.src).map(a => a.name); if (report && hid.length) setTimeout(() => toast(`Also fetched but switched off: ${hid.join(', ')}. Turn them on under Map layers.`, 9000), 13500); }
-    if (report && (got.length || failed.length || keys.size)) toast(`${got.length ? 'Network layers added: ' + got.join(', ') + '. Positions are indicative.' : 'No saved network layers have anything in this area.'}${failed.length ? ' Could not reach: ' + failed.join(', ') + '.' : ''}${keys.size ? ' Add your API key for ' + [...keys].join(', ') + ' (Model tab, Map layers, Add a layer) to get its layers.' : ''}`, 13000);
+    await busy(''); const res = { got, failed, needKey: [...keys] }; { const hid = S.areas.filter(a => !a.visible && a.src).map(a => a.name); if (report && hid.length) setTimeout(() => toast(`Also fetched but switched off: ${hid.join(', ')}. Turn them on in the Map layers tool.`, 9000), 13500); }
+    if (report && (got.length || failed.length || keys.size)) toast(`${got.length ? 'Network layers added: ' + got.join(', ') + '. Positions are indicative.' : 'No saved network layers have anything in this area.'}${failed.length ? ' Could not reach: ' + failed.join(', ') + '.' : ''}${keys.size ? ' Add your API key for ' + [...keys].join(', ') + ' (Map layers tool, Add a layer) to get its layers.' : ''}`, 13000);
     return res;
   }
   $('nwGet').onclick = async () => {
@@ -376,7 +376,7 @@ export function installExtras(C) {
   (async () => { try { const d = window.lazDesktop; if (!d || !d.version) return; const mine = await d.version(), r = await fetch('https://api.github.com/repos/ce-squared/SW_DataTranslator/releases/latest', { headers: { Accept: 'application/vnd.github+json' } }); if (!r.ok) return;
     const j = await r.json(), tag = String(j.tag_name || '').replace(/^v/i, ''), num = (v) => v.split(/[.-]/).slice(0, 3).map(x => parseInt(x, 10) || 0), a = num(tag), b = num(mine); if (!tag) return;
     const newer = a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]; if (!newer) return;
-    const bar = $('upd'); $('updText').textContent = `LAZ Viewer ${tag} is available (you have ${mine}).`; $('updGet').href = /^https:\/\/github\.com\//.test(j.html_url || '') ? j.html_url : 'https://github.com/ce-squared/SW_DataTranslator/releases/latest'; $('updX').onclick = () => { bar.hidden = true; }; bar.hidden = false; } catch { /* offline, private repo or no release yet */ } })();
+    const bar = $('upd'); $('updText').textContent = `SW Data Translator ${tag} is available (you have ${mine}).`; $('updGet').href = /^https:\/\/github\.com\//.test(j.html_url || '') ? j.html_url : 'https://github.com/ce-squared/SW_DataTranslator/releases/latest'; $('updX').onclick = () => { bar.hidden = true; }; bar.hidden = false; } catch { /* offline, private repo or no release yet */ } })();
 
   // ================================================================ key, time stamp, day bar, watermark
   S.extraKey = () => {
@@ -497,7 +497,7 @@ export function installExtras(C) {
 
   // ================================================================ context changes, tabs, desktop menu
   S.onContext = () => { for (const s of S.flood.sets) buildMesh(s); applyFlood(); S.nets.forEach(drapeNet); renderNets(); S.areas.forEach(drapeArea); srcState.clear(); renderAreas(); };
-  function tab(name) { const b = document.querySelector(`[data-tabbtn="${name}"]`); if (b && !b.classList.contains('on')) b.click(); }
+  function tab(name) { const b = document.querySelector(`[data-tabbtn="${{ model: 'maps', water: 'flood', props: 'lots', shade: 'sun' }[name] || name}"]`); if (b && !b.classList.contains('on')) b.click(); }
   if (window.lazDesktop) {
     document.body.classList.add('desktop');
     window.lazDesktop.onMenu?.(async (cmd, payload) => {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LAZ Viewer</title>
+<title>SW Data Translator</title>
 <link rel="icon" id="fav">
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <style>
@@ -47,8 +47,8 @@
   #busy { position: absolute; inset: 0; display: grid; place-items: center; background: #f3f2eee6; z-index: 6; font-size: 15px; font-weight: 600; }
   .tabs { display: flex; gap: 6px; margin-top: 14px; } .tabs button { flex: 1; font-weight: 600; }
   .tabhide { display: none; }
-  #key { position: absolute; right: 14px; bottom: 12px; background: #ffffffec; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 12px; }
-  .krow { display: flex; align-items: center; gap: 8px; padding: 2px 0; } .ksw { width: 18px; height: 11px; border: 1px solid #9a9891; flex: none; } .ksw.line { height: 2px; border: none; }
+  #key { position: absolute; right: 8px; bottom: 8px; background: #ffffffe0; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font-size: 10px; line-height: 1.25; max-width: 240px; }
+  .krow { display: flex; align-items: center; gap: 5px; padding: 0.5px 0; } .ksw { width: 11px; height: 7px; border: 1px solid #9a9891; flex: none; } .ksw.line { height: 2px; border: none; }
   body.collapsed { grid-template-columns: 1fr; } body.collapsed aside { display: none; }
   .sidebtn { position: absolute; left: 10px; top: 10px; z-index: 4; width: 30px; height: 30px; padding: 0; font-size: 15px; line-height: 1; background: #ffffffe6; }
   body.macapp .sidebtn { top: 38px; }
@@ -66,63 +66,59 @@
   label.ck { width: auto !important; color: inherit !important; font-size: 13px !important; flex: 1; }
   .tabs { gap: 4px; } .tabs button { padding: 5px 2px; font-size: 12px; white-space: nowrap; }
   .north { position: absolute; right: 14px; top: 12px; font-size: 11px; color: var(--mute); text-align: right; }
+
+  body { grid-template-columns: var(--side, 256px) 1fr; grid-template-rows: auto 1fr auto; }
+  #toolbar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; padding: 5px 8px; background: #fff; border-bottom: 1px solid var(--line); }
+  .tbtitle { display: flex; flex-direction: column; justify-content: center; padding: 0 14px 0 6px; min-width: 150px; max-width: 220px; } .tbtitle span { color: var(--mute); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tbg { display: flex; flex-direction: column; padding: 0 8px; border-left: 1px solid var(--line); } .tbr { display: flex; gap: 2px; } .tbn { font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); text-align: center; margin-top: 2px; }
+  button.tb { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 54px; padding: 5px 6px 3px; border: 1px solid transparent; border-radius: 6px; background: none; color: #3d4148; } button.tb span { font-size: 11px; white-space: nowrap; }
+  button.tb:hover { background: #f3f2ee; border-color: transparent; } button.tb.on { background: var(--accsoft); border-color: #eec3b6; color: var(--acc); }
+  aside { padding: 0; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+  #toolPane { flex: 1 1 0; min-height: 80px; overflow-y: auto; padding: 4px 12px 20px; } #toolPane > section:first-child, #toolPane > section { border-top: none; margin-top: 8px; padding-top: 4px; } #toolPane > section + section:not(.tabhide) { border-top: 1px solid var(--line); padding-top: 10px; }
+  #split { flex: none; height: 9px; background: var(--bg); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; place-items: center; cursor: row-resize; } #split span { width: 36px; height: 3px; border-radius: 2px; background: #b9b6ad; }
+  #layerPane { flex: none; height: var(--layers, 33%); min-height: 70px; overflow-y: auto; padding: 8px 10px 12px; }
+  aside section > h2 { cursor: pointer; user-select: none; } aside section > h2::before { content: "▾"; display: inline-block; width: 13px; font-size: 9px; } aside section.shut > h2::before { content: "▸"; } aside section.shut > :not(h2) { display: none !important; } #infoPane > h2 { cursor: default; } #infoPane > h2::before { content: none; }
+  .infolist div { display: flex; gap: 8px; font-size: 12px; padding: 2px 0; } .infolist div span:first-child { color: var(--mute); width: 86px; flex: none; } .infolist .warn span:last-child { color: #a8590b; } .infolist .ok span:last-child::before { content: "● "; color: #3f8f5a; font-size: 9px; } .infolist .warn span:last-child::before { content: "● "; color: #d08a1e; font-size: 9px; }
+  .lgroup { display: flex; align-items: center; gap: 5px; font-weight: 600; font-size: 12px; padding: 4px 2px 2px; cursor: pointer; user-select: none; } .lgroup::before { content: "▾"; font-size: 9px; width: 11px; color: var(--mute); } .lgroup.shut::before { content: "▸"; } .lgroup .note { margin-left: auto; font-weight: 400; }
+  #status { grid-column: 1 / -1; display: flex; gap: 20px; align-items: center; height: 24px; padding: 0 12px; background: #fff; border-top: 1px solid var(--line); font-size: 11.5px; color: #4a4f57; white-space: nowrap; overflow: hidden; }
+  #coords { position: static; background: none; padding: 0; color: inherit; font: inherit; white-space: nowrap; }
+  body.collapsed { grid-template-columns: 1fr; } body.collapsed #toolbar, body.collapsed #status { display: none; }
+  .modal { position: fixed; z-index: 20; } #toast { z-index: 40; } #busy { z-index: 30; position: fixed; }
+  #empty { position: fixed; z-index: 12; background: var(--bg); overflow: auto; text-align: left; place-items: start center; padding: 9vh 24px 40px; }
+  #empty div { max-width: none; color: inherit; } #empty .start { max-width: 820px; width: 100%; background: none; border: none; padding: 0; text-align: left; display: flex; flex-direction: column; gap: 22px; }
+  .starth { font-size: 28px; font-weight: 600; margin: 0; } .startsub { margin: -14px 0 0; color: #4a4f57; font-size: 14px; }
+  .startgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; } .startcard { text-align: left; padding: 22px; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; line-height: 1.45; } .startcard b { font-size: 17px; } .startcard:not(.primary) span { color: #4a4f57; } .startcard span { font-weight: 400; }
+  .startdrop { border: 1.5px dashed #b9b6ad; border-radius: 12px; padding: 20px; text-align: center; color: #4a4f57; } .startfoot { display: flex; gap: 16px; align-items: center; color: var(--mute); font-size: 12.5px; }
+  body.macapp #toolbar { padding-left: 84px; app-region: drag; -webkit-app-region: drag; } body.macapp #toolbar button, body.macapp #toolbar input { app-region: no-drag; -webkit-app-region: no-drag; } body.macapp #dragbar { display: none; } body.macapp aside { padding-top: 0; } body.macapp .sidebtn { top: 10px; }
+  .fpanel { border: none; padding: 0; margin: 0; }
 </style>
 </head>
 <body>
 <div id="dragbar"></div>
+<header id="toolbar">
+  <div class="tbtitle"><b>SW Data Translator</b><span id="ctxInfo">No context loaded</span></div>
+  <div class="tbg"><div class="tbr"><button class="tb" id="prjOpen" title="Open a project file (.lazproj)"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10H3z"></path></svg><span>Open</span></button><button class="tb" id="prjSave" title="Save everything as a project file"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h12l3 3v13H5zM8 4v6h8V4M8 20v-6h8v6"></path></svg><span>Save</span></button><button class="tb" id="fetchBtn" title="Get LiDAR and map data for an area"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 19h16"></path></svg><span>Get data</span></button><button class="tb" id="addBtn" title="Add LiDAR, outlines, boundaries, flood results or a building model"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg><span>Add files</span></button></div><div class="tbn">Project</div></div>
+  <div class="tbg"><div class="tbr"><button class="tb" data-tabbtn="model" title="Model rules, trees and source files"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8"></path></svg><span>Model</span></button><button class="tb" data-tabbtn="view" title="Camera, lens and saved views"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5"></path></svg><span>View</span></button></div><div class="tbn">Model</div></div>
+  <div class="tbg"><div class="tbr"><button class="tb" data-tabbtn="sun" title="Date, time and shade colours"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"></path></svg><span>Sun</span></button><button class="tb" data-tabbtn="envelope" title="Site and complying envelope from titles"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18 12 5l8 13zM4 18h16"></path></svg><span>Envelope</span></button><button class="tb" data-tabbtn="study" title="Shadow study sheets and sequences"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM4 10h16M9 5v14"></path></svg><span>Study</span></button></div><div class="tbn">Sun and shade</div></div>
+  <div class="tbg"><div class="tbr"><button class="tb" data-tabbtn="lots" title="Proposed lots from DXF, envelopes and complying mass"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l8-2 8 2v12l-8 2-8-2zM12 4v16"></path></svg><span>Lots</span></button><button class="tb" data-tabbtn="building" title="Designed building models"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V8l7-4 7 4v12zM10 20v-6h4v6"></path></svg><span>Building</span></button></div><div class="tbn">Proposals</div></div>
+  <div class="tbg"><div class="tbr"><button class="tb" data-tabbtn="flood" title="Flood model results and indicative flooding"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0"></path></svg><span>Flood</span></button><button class="tb" data-tabbtn="maps" title="Council and national layers, pipes"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"></path></svg><span>Map layers</span></button></div><div class="tbn">Water and maps</div></div>
+  <div class="tbg"><div class="tbr"><button class="tb" data-tabbtn="export" title="Images and the clay model"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4"></path></svg><span>Export</span></button></div><div class="tbn">Output</div></div>
+  <input id="file" type="file" multiple hidden accept=".lazproj,.dxf,.glb,.gltf,.obj,.stl,.bin,.laz,.las,.shp,.dbf,.geojson,.json,.tif,.tiff,.asc,.zip,.prj,.vrt"><input id="prjFile" type="file" hidden accept=".lazproj">
+</header>
 <aside>
-  <h1>LAZ Viewer</h1>
-  <div class="sub" id="ctxInfo">No context loaded</div>
-  <div class="sub" id="ctxCap"></div>
-  <div class="row"><button id="installBtn" hidden style="flex:1">Install as desktop app</button></div>
-  <div class="row"><button id="fetchBtn" style="flex:1">Get data for an area…</button></div>
-  <div class="row"><button id="addBtn" class="primary" style="flex:1">Add layer…</button><input id="file" type="file" multiple hidden accept=".lazproj,.dxf,.glb,.gltf,.obj,.stl,.bin,.laz,.las,.shp,.dbf,.geojson,.json,.tif,.tiff,.asc,.zip,.prj,.vrt"></div>
-  <div class="row"><button id="prjOpen" style="flex:1">Open project…</button><button id="prjSave" style="flex:1">Save project…</button><input id="prjFile" type="file" hidden accept=".lazproj"></div>
-  <div class="row"><label class="ck" title="Adds the cleaned LiDAR points for the detailed area, so model rules can be changed after reopening with no download. Not needed for models made with Get data for an area: the file records where the LiDAR came from and can fetch it again."><input type="checkbox" id="prjSrc"> Include source LiDAR in the project file</label></div>
-  <p class="hint">Or drag files onto the view. Context: a classified <b>.laz</b> or <b>.las</b> tile, plus optional LINZ building outlines and property boundaries and OpenStreetMap buildings (<b>.shp</b>+<b>.dbf</b> or <b>.geojson</b>). Proposals: <b>.obj .stl .glb</b>.</p>
-  <div id="fetchPanel" class="fpanel" hidden>
-    <div class="row" style="justify-content:space-between"><b>Get data for an area</b><button id="fClose" class="x">×</button></div>
-    <div class="row"><label>Location</label><input id="fLoc" type="text" placeholder="-37.8949, 175.4709 or NZTM E, N"></div>
-    <div class="row"><label>Box size</label><select id="fSize"><option value="300">300 m</option><option value="400" selected>400 m</option><option value="600">600 m</option><option value="1000">1 km</option><option value="1500">1.5 km</option><option value="2000">2 km</option></select></div>
-    <div class="row"><label>Full detail</label><select id="fDetail"><option value="400">Central 400 m</option><option value="600" selected>Central 600 m</option><option value="800">Central 800 m</option></select></div>
-    <p class="hint">Beyond the full-detail square, ground and buildings are simplified (no roof planes, verandahs or trees). That keeps 1–2 km areas workable for flood and long shadows.</p>
-    <div id="fDesk">
-      <div class="row"><label>Name</label><input id="fName" type="text" placeholder="e.g. 59 Duke St"></div>
-      <div class="row"><button id="fFind" style="flex:1">Find LiDAR</button></div>
-      <div id="fStep2" hidden>
-        <div class="row"><select id="fSet" style="flex:1"></select></div>
-        <div class="row"><button id="fGo" class="primary" style="flex:1">Download and build</button></div>
-      </div>
-      <p class="hint">Downloads LiDAR tiles from OpenTopography and LINZ building outlines and parcels, saved in a "LAZ Viewer" folder in your home folder. The first time, the app asks for file and download access.</p>
-    </div>
-    <div id="fWeb" hidden>
-      <p class="hint">Downloading directly needs the installed desktop app. Here you can get links to download the files yourself.</p>
-      <div class="row"><button id="fLinks" style="flex:1">Show download links</button></div>
-      <div id="fLinkList"></div>
-    </div>
-  </div>
-  <div id="inputs"></div>
-  <div id="shpAsk" hidden class="hint">What is <b id="shpAskName"></b>? <button id="shpO">Building outlines</button> <button id="shpT">Property titles</button></div>
-
-  <div class="tabs"><button data-tabbtn="model" class="on">Model</button><button data-tabbtn="props">Proposals</button><button data-tabbtn="shade">Shading</button><button data-tabbtn="water">Water</button></div>
-  <section data-tab="model">
-    <h2>Layers</h2>
-    <div id="layers"></div>
-    <p class="hint" id="noProp">No proposal yet. Add an OBJ, STL or GLB and it will land at the centre of the view.</p>
-    <div class="row" style="margin-top:10px"><button id="clayAll">All white</button><label style="width:auto;color:inherit"><input type="checkbox" id="hideInferred"> Hide inferred geometry</label></div>
-    <div id="relinkBox" hidden><p class="hint" id="relinkInfo" style="margin-bottom:4px"></p><div class="row"><button id="relinkBtn" style="flex:1">Fetch the LiDAR again</button></div></div>
-    <div id="roofBox" hidden><div class="row"><label>Roof detail</label><select id="roofPreset"><option value="fine">Fine (more facets)</option><option value="medium" selected>Medium</option><option value="coarse">Coarse (fewer facets)</option></select></div>
-      <div class="row"><label>Vegetation</label><select id="vegMode"><option value="trees" selected>Trees (high vegetation, and tall porous patches)</option><option value="high">Only patches with high-vegetation returns</option><option value="all">Everything classed as vegetation</option></select></div></div>
-    <div id="treeBox" hidden>
-      <div class="row"><label>Trees as</label><select id="treeMode"><option value="points">Points</option><option value="solid">Solid crowns</option><option value="both">Both</option><option value="none">Hidden</option></select></div>
-      <div class="row"><label>Leaf size</label><input id="treeSize" type="range" min="0.15" max="1.2" step="0.05" value="0.7"></div>
-      <div class="row"><label>Opacity</label><input id="treeOp" type="range" min="0.2" max="1" step="0.05" value="0.9"></div>
-      <div class="row"><label>Foliage fill</label><select id="treeFill"><option value="1" selected>Measured returns only</option><option value="2">×2</option><option value="3">×3</option><option value="5">×5</option></select></div>
-    </div>
-    <details id="reportWrap" hidden><summary>Processing report</summary><div id="report"></div></details>
+ <div id="toolPane">
+  <section id="infoPane">
+    <h2>Project</h2>
+    <div id="infoProject" class="infolist"></div>
+    <h2 style="margin-top:14px">Coordinates</h2>
+    <div id="infoCrs" class="infolist"></div>
+    <h2 style="margin-top:14px">File health</h2>
+    <div id="infoHealth" class="infolist"></div>
+    <div class="row"><label class="ck" title="Adds the cleaned LiDAR points for the detailed area, so model rules can be changed after reopening with no download. Not needed for models made with Get data for an area: the file records where the LiDAR came from and can fetch it again."><input type="checkbox" id="prjSrc"> Include source LiDAR in the project file</label></div>
+    <div class="row"><button id="installBtn" hidden style="flex:1">Install as desktop app</button></div>
+    <p class="hint">Pick a tool in the toolbar to see its settings here. Click the same tool again to come back to this summary.</p>
   </section>
-
-  <section id="xform" data-tab="model" hidden>
+  <section id="xform" hidden>
     <h2>Place proposal · <span id="pName" style="text-transform:none;letter-spacing:0"></span></h2>
     <div class="row"><button data-mode="translate" class="on">Move</button><button data-mode="rotate">Rotate</button><button data-mode="scale">Scale</button><button id="pDrop" title="Sit the model base on the ground">Drop to ground</button></div>
     <div class="row"><label>Easting</label><input id="pE" type="number" step="0.1"></div>
@@ -134,8 +130,32 @@
     <p class="hint" id="pAGL"></p>
     <div class="row"><button id="pDeselect">Done</button><span class="hint" style="margin:0">Keys: G move · R rotate · S scale · Esc</span></div>
   </section>
-
-  <section data-tab="shade" class="tabhide">
+  <section data-tab="model" class="tabhide">
+    <h2>Model</h2>
+    <div id="inputs"></div>
+    <div id="shpAsk" hidden class="hint">What is <b id="shpAskName"></b>? <button id="shpO">Building outlines</button> <button id="shpT">Property titles</button></div>
+    <div class="row" style="margin-top:10px"><button id="clayAll">All white</button><label style="width:auto;color:inherit"><input type="checkbox" id="hideInferred"> Hide inferred geometry</label></div>
+    <div id="relinkBox" hidden><p class="hint" id="relinkInfo" style="margin-bottom:4px"></p><div class="row"><button id="relinkBtn" style="flex:1">Fetch the LiDAR again</button></div></div>
+    <div id="roofBox" hidden><div class="row"><label>Roof detail</label><select id="roofPreset"><option value="fine">Fine (more facets)</option><option value="medium" selected>Medium</option><option value="coarse">Coarse (fewer facets)</option></select></div>
+      <div class="row"><label>Vegetation</label><select id="vegMode"><option value="trees" selected>Trees (high vegetation, and tall porous patches)</option><option value="high">Only patches with high-vegetation returns</option><option value="all">Everything classed as vegetation</option></select></div></div>
+    <div id="treeBox" hidden>
+      <div class="row"><label>Trees as</label><select id="treeMode"><option value="points">Points</option><option value="solid">Solid crowns</option><option value="both">Both</option><option value="none">Hidden</option></select></div>
+      <div class="row"><label>Leaf size</label><input id="treeSize" type="range" min="0.15" max="1.2" step="0.05" value="0.7"></div>
+      <div class="row"><label>Opacity</label><input id="treeOp" type="range" min="0.2" max="1" step="0.05" value="0.9"></div>
+      <div class="row"><label>Foliage fill</label><select id="treeFill"><option value="1" selected>Measured returns only</option><option value="2">×2</option><option value="3">×3</option><option value="5">×5</option></select></div>
+    </div>
+    <details id="reportWrap" hidden><summary>Processing report</summary><div id="report"></div></details>
+    <p class="hint">Add files with the toolbar or drag them onto the view: a classified .laz or .las tile, LINZ building outlines and property titles, OpenStreetMap buildings (.shp with .dbf, or .geojson).</p>
+  </section>
+  <section data-tab="view" class="tabhide">
+    <h2>View</h2>
+    <div class="row"><button id="viewAll">Whole site</button><button id="viewPlan">Plan</button><button id="eyeBtn">Stand at a point…</button></div>
+    <div class="row"><label>Lens</label><select id="lens"><option value="16.5">Wide (40° v)</option><option value="24">24 mm</option><option value="35">35 mm</option><option value="50">50 mm</option><option value="85">85 mm</option></select>
+      <label style="width:auto">Eye ht</label><input id="eyeH" type="number" value="1.6" step="0.1" style="max-width:62px"></div>
+    <div class="row"><button id="saveView">Save this view</button></div>
+    <div class="row" id="views"></div>
+  </section>
+  <section data-tab="sun" class="tabhide">
     <h2>Sun and shadow</h2>
     <div class="row"><label style="width:auto;color:inherit"><input type="checkbox" id="sunOn" checked> Cast shadows</label><label style="width:auto;color:inherit" title="Uses the solid crown shapes, which overstate shade. Untick to see buildings only."><input type="checkbox" id="treeShade" checked> Trees cast shade</label></div>
     <div class="row"><label>Date</label><input id="sunDate" type="date"></div>
@@ -146,7 +166,7 @@
     <p class="hint" id="sunInfo"></p>
     <div class="row"><label>Crispness</label><input id="crisp" type="range" min="0" max="100" step="5" value="50"></div>
   </section>
-  <section data-tab="shade" class="tabhide">
+  <section data-tab="sun" class="tabhide">
     <h2>Shade colours</h2>
     <div class="row"><label style="width:auto;color:inherit"><input type="checkbox" id="shadeOn"> Colour shade by source</label></div>
     <div class="row layer"><input type="color" id="shadeExist" value="#b9bbbf"><span class="lname">Existing shade</span></div>
@@ -155,19 +175,9 @@
     <div class="row layer"><input type="color" id="shadeBeyond" value="#7b2d8b"><span class="lname">Additional shade beyond complying envelope</span></div>
     <div class="row"><label style="width:auto;color:inherit"><input type="checkbox" id="keyOn" checked> Show key (also on exported images)</label></div>
     <div class="row"><label style="width:auto;color:inherit"><input type="checkbox" id="stampOn" checked> Time stamp</label><label style="width:auto;color:inherit"><input type="checkbox" id="barOn" checked> Day bar</label></div>
-    <p class="hint">Additional shade is shade that is only there because of a proposal layer. Add a proposal on the Model tab to see it.</p>
+    <p class="hint">Additional shade is shade that is only there because of a proposal layer. Add a proposal (Building or Lots tool) to see it.</p>
   </section>
-
-  <section data-tab="model">
-    <h2>View</h2>
-    <div class="row"><button id="viewAll">Whole site</button><button id="viewPlan">Plan</button><button id="eyeBtn">Stand at a point…</button></div>
-    <div class="row"><label>Lens</label><select id="lens"><option value="16.5">Wide (40° v)</option><option value="24">24 mm</option><option value="35">35 mm</option><option value="50">50 mm</option><option value="85">85 mm</option></select>
-      <label style="width:auto">Eye ht</label><input id="eyeH" type="number" value="1.6" step="0.1" style="max-width:62px"></div>
-    <div class="row"><button id="saveView">Save this view</button></div>
-    <div class="row" id="views"></div>
-  </section>
-
-  <section data-tab="shade" class="tabhide">
+  <section data-tab="envelope" class="tabhide">
     <h2>Site and complying envelope</h2>
     <div class="row"><button id="siteBtn" style="flex:1">Pick site…</button></div>
     <p class="hint" id="siteInfo"></p>
@@ -179,7 +189,7 @@
     <div class="row"><button id="envBuild" style="flex:1">Build envelope</button><label style="width:auto;color:inherit"><input type="checkbox" id="envShow" checked> Show</label></div>
     <p class="hint" id="envInfo"></p>
   </section>
-  <section data-tab="shade" class="tabhide">
+  <section data-tab="study" class="tabhide">
     <h2>Shadow study</h2>
     <p class="hint" style="margin-top:0">Set the dates, hours, interval and shade colours, then export A3 diagram sheets, PNG frames or a video.</p>
     <div class="row"><button id="studyBtn" class="primary" style="flex:1">Set up a shadow study…</button></div>
@@ -192,13 +202,30 @@
     <div class="row"><button id="dsBtn" class="primary" style="flex:1">Export diagram set</button></div>
 </div>
   </section>
-  <section data-tab="water" class="tabhide">
+  <section data-tab="lots" class="tabhide">
+    <h2>Proposed lots</h2>
+    <div class="row"><button id="lotImport" class="primary" style="flex:1">Import boundaries (DXF)…</button><input id="lotFile" type="file" hidden accept=".dxf"></div>
+    <div class="row"><label>Coordinates</label><select id="lotCrs"><option value="auto" selected>Work it out</option><option value="eden">Mount Eden 2000</option><option value="nztm">NZTM2000</option></select><select id="lotUnit" style="flex:none;width:74px" title="Drawing units"><option value="auto" selected>Auto</option><option value="m">Metres</option><option value="mm">mm</option></select></div>
+    <p class="hint" id="lotNone">Lots are read from closed polylines in a text DXF saved in survey coordinates (Mount Eden 2000 or NZTM2000, metres). DWG files cannot be read: use Save As DXF. Text inside a lot becomes its name. An outline around the other lots is taken as the parent site and left out.</p>
+    <div id="lotList"></div>
+    <div id="lotTools" hidden>
+      <div class="row"><button id="lotRulesAll" style="flex:1">Rules and massing for all lots…</button><button id="lotClear" style="flex:none" title="Remove all lots">Clear</button></div>
+      <div class="row"><label class="ck"><input type="checkbox" id="lotShowB" checked> Lots</label><label class="ck"><input type="checkbox" id="lotShowS" checked> Setbacks</label><label class="ck"><input type="checkbox" id="lotShowE" checked> Envelope</label></div>
+      <div style="overflow:auto"><table id="lotStats" style="font-size:11px;border-collapse:separate;border-spacing:6px 2px;white-space:nowrap;margin-top:6px"></table></div>
+      <p class="hint">Areas in m². The envelope is the most that height, recession planes and setbacks allow. The complying mass is that envelope cut back to the coverage, floor area ratio and storeys entered, in whole storeys. It is a test of the standards as you typed them, not a design and not a statement of what the plan permits. The mass lists under Layers and casts shade as a proposal.</p>
+    </div>
+  </section>
+  <section data-tab="building" class="tabhide">
+    <h2>Designed buildings</h2>
+    <p class="hint" style="margin-top:0">Use "Add files" in the toolbar to bring in a building model (.obj, .stl, .glb). It lists under Layers, where you can select, move and turn it.</p>
+  </section>
+  <section data-tab="flood" class="tabhide">
     <h2>Flood model results</h2>
     <div class="row"><label>Name</label><input id="flName" type="text" placeholder="e.g. 10-yr existing"></div>
     <div class="row"><button id="flImport" class="primary" style="flex:1">Import flood model results…</button><input id="flFile" type="file" multiple hidden accept=".tif,.tiff,.asc,.zip,.prj,.vrt"></div>
     <p class="hint">Depth (and velocity) rasters as GeoTIFF in NZTM2000, one per time step, as HEC-RAS or TUFLOW export them. Pick all the files or a zip of them. Add the model's terrain grid (.asc) to drape on the surface the model used. One import per event.</p>
   </section>
-  <section data-tab="water" class="tabhide">
+  <section data-tab="flood" class="tabhide">
     <h2>Indicative flooding</h2>
     <p class="hint" style="margin-top:0">From the LiDAR terrain alone. Not a hydraulic model: no pipes, culverts, kerbs or soakage, and bridges and culverts read as dams. Every export is labelled indicative.</p>
     <div class="row"><button id="flPaths" style="flex:1">Flow paths and ponding</button><select id="flThr" title="Smallest catchment that counts as a flow path" style="flex:none;width:104px"><option value="500">500 m²</option><option value="1000">1,000 m²</option><option value="2000" selected>2,000 m²</option><option value="5000">5,000 m²</option><option value="20000">2 ha</option></select></div>
@@ -217,7 +244,7 @@
       <p class="hint">Take the rainfall depth and duration for your event from NIWA HIRDS. Rain falls at a steady rate. Water reaching the edge of the area leaves.</p>
     </details>
   </section>
-  <section data-tab="water" class="tabhide">
+  <section data-tab="flood" class="tabhide">
     <h2>Flood layers</h2>
     <div id="flSets"></div>
     <div id="flCtl" hidden>
@@ -229,24 +256,7 @@
     </div>
     <p class="hint">Uses the current view. The time stamp and bar follow the flood layer while it is shown.</p>
   </section>
-  <section data-tab="props" class="tabhide">
-    <h2>Proposed lots</h2>
-    <div class="row"><button id="lotImport" class="primary" style="flex:1">Import boundaries (DXF)…</button><input id="lotFile" type="file" hidden accept=".dxf"></div>
-    <div class="row"><label>Coordinates</label><select id="lotCrs"><option value="auto" selected>Work it out</option><option value="eden">Mount Eden 2000</option><option value="nztm">NZTM2000</option></select><select id="lotUnit" style="flex:none;width:74px" title="Drawing units"><option value="auto" selected>Auto</option><option value="m">Metres</option><option value="mm">mm</option></select></div>
-    <p class="hint" id="lotNone">Lots are read from closed polylines in a text DXF saved in survey coordinates (Mount Eden 2000 or NZTM2000, metres). DWG files cannot be read: use Save As DXF. Text inside a lot becomes its name. An outline around the other lots is taken as the parent site and left out.</p>
-    <div id="lotList"></div>
-    <div id="lotTools" hidden>
-      <div class="row"><button id="lotRulesAll" style="flex:1">Rules and massing for all lots…</button><button id="lotClear" style="flex:none" title="Remove all lots">Clear</button></div>
-      <div class="row"><label class="ck"><input type="checkbox" id="lotShowB" checked> Lots</label><label class="ck"><input type="checkbox" id="lotShowS" checked> Setbacks</label><label class="ck"><input type="checkbox" id="lotShowE" checked> Envelope</label></div>
-      <div style="overflow:auto"><table id="lotStats" style="font-size:11px;border-collapse:separate;border-spacing:6px 2px;white-space:nowrap;margin-top:6px"></table></div>
-      <p class="hint">Areas in m². The envelope is the most that height, recession planes and setbacks allow. The complying mass is that envelope cut back to the coverage, floor area ratio and storeys entered, in whole storeys. It is a test of the standards as you typed them, not a design and not a statement of what the plan permits. The mass lists under Layers in the Model tab and casts shade as a proposal.</p>
-    </div>
-  </section>
-  <section data-tab="props" class="tabhide">
-    <h2>Designed buildings</h2>
-    <p class="hint" style="margin-top:0">Use "Add layer…" to bring in a building model (.obj, .stl, .glb). It lists under Layers in the Model tab, where you can select, move and turn it.</p>
-  </section>
-  <section data-tab="model">
+  <section data-tab="maps" class="tabhide">
     <h2>Map layers</h2>
     <div class="row"><input id="mlSearch" type="search" placeholder="Search: flood, LUC, soil, stormwater…" style="flex:1"></div>
     <div id="mlBox" style="max-height:320px;overflow:auto"><div id="arList"></div><div id="nwList"></div><div id="mlAvail"></div></div>
@@ -263,7 +273,7 @@
     <p class="hint">Lines and points as GeoJSON or shapefile, or the address of a council ArcGIS layer (downloads the part inside the model). Council layers are listed on the <a href="https://data-waikatolass.opendata.arcgis.com/" target="_blank" rel="noopener">Waikato Data Portal</a>. Drawn on the ground surface: asset positions can be several metres out and depths are not modelled.</p>
     </details>
   </section>
-  <section>
+  <section data-tab="export" class="tabhide">
     <h2>Export image</h2>
     <div class="row"><label>Title</label><input id="expTitle" type="text" placeholder="e.g. 59 Duke St – option A"></div>
     <div class="row"><label>Size</label><select id="expSize"><option value="2480x1754">A3 landscape, 150 dpi</option><option value="4961x3508">A3 landscape, 300 dpi</option><option value="3840x2160">4K 16:9</option><option value="1920x1080">HD 16:9</option></select></div>
@@ -271,25 +281,55 @@
     <div class="row"><button id="expBtn" class="primary" style="flex:1">Save PNG</button></div>
     <div class="row"><button id="expModel" style="flex:1" title="OBJ, metres, Z up, for Vectorworks or SketchUp">Save clay model (OBJ in zip)</button></div>
   </section>
+ </div>
+ <div id="split" title="Drag to resize"><span></span></div>
+ <div id="layerPane">
+  <h2>Layers</h2>
+    <div id="layers"></div>
+    <p class="hint" id="noProp">No proposal yet. Add an OBJ, STL or GLB and it will land at the centre of the view.</p>
+ </div>
 </aside>
 <main>
   <canvas id="gl" tabindex="0"></canvas>
   <button id="sideBtn" class="sidebtn" title="Hide panel ( \\ )">‹</button>
   <div class="north">True north is up in Plan view<br>Left-drag orbit · right-drag pan · scroll zoom<br><canvas id="northCv" width="80" height="90" title="True north" style="margin-top:6px"></canvas></div>
   <div id="empty"><div class="start">
-    <h2 style="font-size:18px;color:var(--ink);letter-spacing:0;text-transform:none;margin-bottom:6px">New project</h2>
-    <p id="emptyMsg">Start from a site, or bring your own files.</p>
-    <div class="row" style="justify-content:center"><button id="startFetch" class="primary">Get data for an area…</button><button id="emptyBtn">Open files…</button></div>
-    <p class="hint">Files: a classified LiDAR tile (.laz or .las), with optional LINZ building outlines, OpenStreetMap buildings and property boundaries (.shp with .dbf, or .geojson). Drag them in together.</p>
-    <p><button id="startDemo" class="chip" hidden>Open the Cambridge demo</button></p>
+    <h1 class="starth">SW Data Translator</h1>
+    <p id="emptyMsg" class="startsub">Start a model from public LiDAR, or carry on with a saved project.</p>
+    <div class="startgrid">
+      <button id="startFetch" class="startcard primary"><b>Get data for an area</b><span>Enter an address or coordinates. LiDAR, building outlines, titles and council layers are fetched and the model is built.</span></button>
+      <button id="startOpen" class="startcard"><b>Open project</b><span>Open a .lazproj file with its model, proposals, flood and map layers as saved.</span></button>
+    </div>
+    <div class="startdrop">Or drop files here: LiDAR tiles (.laz), a project (.lazproj), boundaries (.dxf) or a building model (.obj, .glb). <button id="emptyBtn" class="chip">Choose files…</button></div>
+    <div class="startfoot"><span id="startVer"></span><button id="startDemo" class="chip" hidden>Try the Cambridge demo model</button><span style="margin-left:auto">Studio Wainui</span></div>
   </div></div>
-  <div id="coords"></div>
   <div id="key" hidden></div>
   <div id="stamp" hidden><canvas id="stampCv" width="640" height="130"></canvas></div>
   <div id="upd" hidden style="position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:#fff;border:1px solid #c9c7c0;border-radius:6px;padding:7px 10px;font-size:12.5px;display:flex;gap:10px;align-items:center;box-shadow:0 2px 10px rgba(0,0,0,.15);z-index:30"><span id="updText"></span><a id="updGet" target="_blank" rel="noopener" style="font-weight:600">Download</a><button id="updX" class="x">×</button></div>
   <div id="wmark" hidden>INDICATIVE ONLY · not a hydraulic model</div>
   <div id="toast" hidden></div>
   <div id="busy" hidden><div id="busyMsg"></div></div>
+  <div id="fetchPanel" class="modal" hidden><div class="mbox" style="width:440px">
+    <div class="row" style="justify-content:space-between"><b>Get data for an area</b><button id="fClose" class="x">×</button></div>
+    <div class="row"><label>Location</label><input id="fLoc" type="text" placeholder="-37.8949, 175.4709 or NZTM E, N"></div>
+    <div class="row"><label>Box size</label><select id="fSize"><option value="300">300 m</option><option value="400" selected>400 m</option><option value="600">600 m</option><option value="1000">1 km</option><option value="1500">1.5 km</option><option value="2000">2 km</option></select></div>
+    <div class="row"><label>Full detail</label><select id="fDetail"><option value="400">Central 400 m</option><option value="600" selected>Central 600 m</option><option value="800">Central 800 m</option></select></div>
+    <p class="hint">Beyond the full-detail square, ground and buildings are simplified (no roof planes, verandahs or trees). That keeps 1–2 km areas workable for flood and long shadows.</p>
+    <div id="fDesk">
+      <div class="row"><label>Name</label><input id="fName" type="text" placeholder="e.g. 59 Duke St"></div>
+      <div class="row"><button id="fFind" style="flex:1">Find LiDAR</button></div>
+      <div id="fStep2" hidden>
+        <div class="row"><select id="fSet" style="flex:1"></select></div>
+        <div class="row"><button id="fGo" class="primary" style="flex:1">Download and build</button></div>
+      </div>
+      <p class="hint">Downloads LiDAR tiles from OpenTopography and LINZ building outlines and parcels, saved in the "LAZ Viewer" data folder in your home folder. The first time, the app asks for file and download access.</p>
+    </div>
+    <div id="fWeb" hidden>
+      <p class="hint">Downloading directly needs the installed desktop app. Here you can get links to download the files yourself.</p>
+      <div class="row"><button id="fLinks" style="flex:1">Show download links</button></div>
+      <div id="fLinkList"></div>
+    </div>
+  </div></div>
   <div id="lotDlg" class="modal" hidden><div class="mbox" style="width:660px">
     <h2 id="lotDlgTitle" style="font-size:16px;color:var(--ink);letter-spacing:0;text-transform:none">Rules and massing</h2>
     <div style="display:flex;gap:16px;flex-wrap:wrap">
@@ -343,6 +383,7 @@
   </div></div>
   <div id="drop" hidden>Drop to add</div>
 </main>
+<footer id="status"><span id="stName">No model loaded</span><span id="coords"></span><span>NZTM2000</span><span id="ctxCap"></span><span id="stVer" style="margin-left:auto"></span></footer>
 <script>/*BUNDLE*/</script>
 </body>
 </html>

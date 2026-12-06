@@ -1,7 +1,7 @@
 // Council network layers, queried automatically when data is fetched for an area.
 // - `url`: an ArcGIS layer (…/FeatureServer/N or …/MapServer/N). No sign-in needed.
 // - `kx`: a layer on a Koordinates data service ([host, layer id]). Needs the user's own free API key for that host,
-//   entered in the app (Water tab) and kept on their computer only.
+//   entered in the app (Map layers tool) and kept on their computer only.
 // - `ll`: rough [west, south, east, north] of the council's area, so layers from elsewhere are not asked at all.
 // Sources checked 3 Dec 2026. Layer ids and addresses can change; a layer that fails is skipped and reported.
 const HCC = 'https://services1.arcgis.com/R6s0QqCMQdwKY6yp/arcgis/rest/services/', hcc = (name, svc) => ({ council: 'Hamilton', name: `Hamilton ${name}`, url: `${HCC}${svc}/FeatureServer/0`, ll: [175.15, -37.87, 175.37, -37.68] });
