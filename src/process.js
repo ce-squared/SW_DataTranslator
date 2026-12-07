@@ -701,7 +701,11 @@ export async function buildClay(pts, opts = {}, progress = async () => {}) {
                   const cz = [], rz = []; for (let q = 1; q <= last; q++) { const v = at(E, px + n[0] * (q - 0.5) * s, py + n[1] * (q - 0.5) * s, -1); if (v >= 2.0) cz.push(v); }
                   const fi = Math.round(-f / 0.25); for (let q = fi + 2; q <= fi + 8; q++) { const v = at(E, px - n[0] * q * s, py - n[1] * q * s, -1); if (v >= 0) rz.push(v); }
                   const md = (a) => { const v = a.slice().sort((u, w) => u - w); return v[v.length >> 1]; };
-                  if (cz.length >= 2 && rz.length >= 3 && md(rz) - md(cz) >= 0.6) r = { f, e: last * 0.25 }; } }
+                  if (cz.length >= 2 && rz.length >= 3 && md(rz) - md(cz) >= 0.6) r = { f, e: last * 0.25 };
+                  // A low canopy well out over the road reserve is a verandah even when it is level with the shop roof behind it
+                  // (single-storey shops). Buildings do not stand on the road, and eaves crossing a misaligned boundary are
+                  // rarely 1.75 m deep.
+                  else if (cz.length >= 3 && md(cz) <= 4.5 && last * 0.25 >= 1.75) r = { f, e: last * 0.25, level: true }; } }
             }
             st.push({ t, r });
           }
@@ -850,7 +854,13 @@ export async function buildClay(pts, opts = {}, progress = async () => {}) {
       for (let c = 0; c < N; c++) if (mask[c] && near2[c] && !has[c] && Math.abs(roofRaw[c] - vtf[c]) < 0.6 && (!baseMask || !baseMask[c])) { mask[c] = 0; rem++; } report.verandah_remnant_m2 = Math.round(rem * cell * cell); }
     const cs = corners ? Array.from(corners) : []; for (const ru of vRuns) if (!ru.corner) cs.push(ru.quad[0][0] / cell, ru.quad[0][1] / cell, ru.quad[1][0] / cell, ru.quad[1][1] / cell); corners = cs;
     // low LiDAR cover over the road reserve that is not a verandah (and so would draw as a low building) is dropped
-    if (titles && baseMask) { let drop = 0; for (let c = 0; c < N; c++) if (mask[c] && !baseMask[c] && !tid[c] && roofRaw[c] - dem[c] < 6) { mask[c] = 0; drop++; } report.low_cover_over_road_dropped_m2 = Math.round(drop * cell * cell); }
+    // Without outlines, keep a 1 m margin of titled land so facades on a slightly misaligned cadastre are not cut.
+    if (titles) { let near = null; if (!baseMask) { near = new Uint8Array(N); for (let c = 0; c < N; c++) near[c] = tid[c] ? 1 : 0; near = dilate(dilate(near, W, H), W, H); }
+      let drop = 0; for (let c = 0; c < N; c++) if (mask[c] && !(baseMask ? baseMask[c] : near[c]) && !tid[c] && roofRaw[c] - dem[c] < 6) { mask[c] = 0; drop++; } report.low_cover_over_road_dropped_m2 = Math.round(drop * cell * cell); }
+    // Fragments of building left along a verandah's outer edge (gutters, fascias, signs: often one cell each) would stand as
+    // thin roof-high fins, so pieces under 2 m² are dropped. No real building is that small.
+    { const { lab: fl, n: fn } = label(mask, W, H, false), sz = new Int32Array(fn + 1); for (let c = 0; c < N; c++) if (fl[c]) sz[fl[c]]++; const minC = Math.ceil(2 / (cell * cell)); let dropF = 0;
+      for (let c = 0; c < N; c++) if (fl[c] && sz[fl[c]] < minC && (!baseMask || !baseMask[c])) { mask[c] = 0; dropF++; } report.fragments_dropped_m2 = Math.round(dropF * cell * cell * 10) / 10; }
     roofExt = nearestFill(roofS, mask, W, H);
     report.verandah_m2 = Math.round(a2 * cell * cell); report.verandah_runs = vRuns.filter(r => !r.corner).length; report.verandah_corners = vCorners;
   }
@@ -886,6 +896,21 @@ export async function buildClay(pts, opts = {}, progress = async () => {}) {
     }
     for (const [, list] of rings) for (const r of list) r.ids.forEach((v, q) => { const m = moved.get(v); if (m) { r.pts[2 * q] = m[0]; r.pts[2 * q + 1] = m[1]; } });
     report.ridge_corners_aligned = moved.size;
+    // Outer walls onto the outline: the building area is the outline drawn on a 0.5 m grid, so on a street at an angle to
+    // the grid its edge is a staircase, and steps of 1 m or more survive simplification as short walls (fins). Corners on
+    // a building's outer edge within 1 m of an outline line are moved onto that line (or onto the outline's corner).
+    if (outlines) { const segs = [], B = 20, grid = new Map(), tol = 1.0 / cell, key = (gx, gy) => gx * 100003 + gy;
+      for (const p of outlines) for (const rg of p.rings) for (let k = 0; k + 3 < rg.length + 2; k += 2) { const n2 = rg.length; const x0 = rg[k] / cell, y0 = rg[k + 1] / cell, x1 = rg[(k + 2) % n2] / cell, y1 = rg[(k + 3) % n2] / cell; if (Math.hypot(x1 - x0, y1 - y0) < 1e-6) continue; const id = segs.length; segs.push([x0, y0, x1, y1]);
+        for (let gx = Math.floor((Math.min(x0, x1) - tol) / B); gx <= Math.floor((Math.max(x0, x1) + tol) / B); gx++) for (let gy = Math.floor((Math.min(y0, y1) - tol) / B); gy <= Math.floor((Math.max(y0, y1) + tol) / B); gy++) { const kk = key(gx, gy); if (!grid.has(kk)) grid.set(kk, []); grid.get(kk).push(id); } }
+      const snap = new Map(), seen2 = new Set();
+      for (const [, list] of rings) for (const r of list) for (let q = 0; q < r.ids.length; q++) { const v = r.ids[q]; if (seen2.has(v)) continue; seen2.add(v); const i = (v / VW) | 0, j = v % VW;
+        const L4 = [lab(i - 1, j - 1), lab(i - 1, j), lab(i, j - 1), lab(i, j)]; if (!L4.some(l => l <= 0 || slab0(l)) || !L4.some(l => l > 0 && !slab0(l))) continue;
+        const px = r.pts[2 * q], py = r.pts[2 * q + 1], cand = grid.get(key(Math.floor(px / B), Math.floor(py / B))); if (!cand) continue; let best = null, bd = tol, bc = null, bcd = tol * 0.75;
+        for (const id of cand) { const [x0, y0, x1, y1] = segs[id], dx = x1 - x0, dy = y1 - y0, t = Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / (dx * dx + dy * dy))), qx = x0 + t * dx, qy = y0 + t * dy, dd = Math.hypot(px - qx, py - qy); if (dd < bd) { bd = dd; best = [qx, qy]; }
+          for (const [cx2, cy2] of [[x0, y0], [x1, y1]]) { const dc = Math.hypot(px - cx2, py - cy2); if (dc < bcd) { bcd = dc; bc = [cx2, cy2]; } } }
+        const to = bc || best; if (to) snap.set(v, to); }
+      for (const [, list] of rings) for (const r of list) r.ids.forEach((v, q) => { const m = snap.get(v); if (m) { r.pts[2 * q] = m[0]; r.pts[2 * q + 1] = m[1]; } });
+      report.wall_corners_on_outline = snap.size; }
   }
   M.verandah = new MB(); const PM = M.roofs;          // parapets are drawn as part of the roofs layer
   const slab = (r) => r > 0 && !!planes[r].slab, ground = (vx, vy) => bilinear(dem, W, H, vx * cell, vy * cell, cell) - P.embed;

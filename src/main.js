@@ -226,6 +226,7 @@ async function rebuild(first) {
     if (pts.isNZTM) { const g = nztmToLatLon(pts.origin[0] + out.extent[0] / 2, pts.origin[1] + out.extent[1] / 2); geo.lat = g.lat; geo.lon = g.lon; geo.grid_convergence_deg = g.convergence; }
     else if (first) toast('This file is not in NZTM2000, so sun angles use a default Waikato location. Check before relying on shadows.', 9000);
     const meta = { name, source: S.ptsName, origin_nztm: pts.origin, extent_m: out.extent, geo, report: out.report, params: out.params };
+    if (first && !(S.shp.outlines && S.shp.outlines.length) && !(S.shp.osm && S.shp.osm.length)) setTimeout(() => toast('No building outlines were used, so walls follow the 0.5 m LiDAR grid and look stepped on streets that run at an angle. Add LINZ building outlines (or fetch the area again) for straight walls.', 14000), 2500);
     const nodes = Object.entries(out.meshes).filter(([, m]) => m.idx.length).map(([k, m]) => {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setIndex(new THREE.BufferAttribute(m.idx, 1));
       const mesh = new THREE.Mesh(g); mesh.name = k; return mesh;
@@ -400,7 +401,7 @@ $('roofPreset').onchange = e => { S.roof = e.target.value; rebuild(false).catch(
 
 // ------------------------------------------------------------------ proposal transform
 function select(L) {
-  S.selected = L; if (L) { gizmo.attach(L.object); setMode(S.mode || 'translate'); } else gizmo.detach();
+  if (L) S.onSelectProposal?.(); S.selected = L; if (L) { gizmo.attach(L.object); setMode(S.mode || 'translate'); } else gizmo.detach();
   $('xform').hidden = !L; if (L) { $('pUp').value = L.up; $('pUnit').value = String(L.unit); $('pName').textContent = L.name; }
   syncTransformUI(); renderLayers(); dirty();
 }
@@ -515,7 +516,7 @@ $('shadeBeyond').oninput = e => { S.shade.beyond = e.target.value; renderKey(); 
 $('keyOn').onchange = e => { S.shade.key = e.target.checked; renderKey(); };
 $('crisp').oninput = e => { S.shade.crisp = +e.target.value; applyCrisp(); };
 // Tools: a toolbar button shows its settings in the panel; clicking the active one again returns to the project summary.
-function showTool(name) { document.querySelectorAll('[data-tabbtn]').forEach(x => x.classList.toggle('on', x.dataset.tabbtn === name)); document.querySelectorAll('[data-tab]').forEach(sec => sec.classList.toggle('tabhide', sec.dataset.tab !== name)); $('infoPane').hidden = !!name; S.tool = name || null; $('toolPane').scrollTop = 0; if (document.body.classList.contains('collapsed') && name) toggleSide(false); }
+function showTool(name) { document.querySelectorAll('[data-tabbtn]').forEach(x => x.classList.toggle('on', x.dataset.tabbtn === name)); document.querySelectorAll('[data-tab]').forEach(sec => sec.classList.toggle('tabhide', sec.dataset.tab !== name)); $('infoPane').hidden = !!name; S.tool = name || null; S.onTool?.(name); $('toolPane').scrollTop = 0; if (document.body.classList.contains('collapsed') && name) toggleSide(false); }
 document.querySelectorAll('[data-tabbtn]').forEach(b => b.onclick = () => showTool(b.classList.contains('on') ? null : b.dataset.tabbtn));
 
 // ------------------------------------------------------------------ views
@@ -574,7 +575,8 @@ canvas.addEventListener('pointerup', e => {
   if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || gizmo.dragging) return;
   if (S.pickEye) { const h = pick(e, solids()); if (h) enterEye(h.point); return; }
   if (S.pickSite) { const h = pick(e, solids()); if (h) pickSite(h.point, e.shiftKey); return; }
-  const props = S.layers.filter(l => l.kind === 'proposal' && l.visible);
+  if (S.pickHook && S.pickHook(e)) return;
+  const props = S.layers.filter(l => l.kind === 'proposal' && l.visible && !l.lot);
   const h = pick(e, props.map(l => l.object));
   if (h) { const L = props.find(l => { let o = h.object; while (o) { if (o === l.object) return true; o = o.parent; } return false; }); if (L && L !== S.selected) select(L); }
 });
@@ -1018,7 +1020,8 @@ function renderInfo() {
     ['Shadows', S.sun.on ? (S.shade.on ? 'on, coloured by source' : 'on') : 'off', '']]);
 }
 setInterval(renderInfo, 900);
-const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab });
+const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab, gizmo, select, pick, solids });
+$('zoomAll').onclick = frameAll; window.addEventListener('keydown', e => { if (e.key === 'Home' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); frameAll(); } });
 showTool(null);
 const PRJ = installProject({ LOTS, S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
 window.__app = { X, PRJ, LOTS, showTool, renderInfo, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };

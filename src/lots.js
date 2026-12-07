@@ -62,7 +62,7 @@ const ringArea = (r) => { let a = 0; for (let i = 0, n = r.length; i < n; i++) {
 const pip = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const a = r[i], b = r[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 const centroid = (r) => { let x = 0, y = 0, a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n], f = p[0] * q[1] - q[0] * p[1]; x += (p[0] + q[0]) * f; y += (p[1] + q[1]) * f; a += f; } return a ? [x / (3 * a), y / (3 * a)] : r[0]; };
 const CLS = ['front', 'side', 'rear'], CLS_COL = { front: '#c0392b', side: '#4d6f93', rear: '#3f8f5a' };
-export const RULE_DEFAULTS = { maxH: '', rpH: '', rpA: '', rpFront: false, rpSide: true, rpRear: true, sbFront: '', sbSide: '', sbRear: '', coverage: '', far: '', storeys: 2, floorH: 3, split: false, splitStep: 1.5 };
+export const RULE_DEFAULTS = { typology: 'house', depthMin: '', depthMax: '', widthMax: '', unitW: '', maxH: '', rpH: '', rpA: '', rpFront: false, rpSide: true, rpRear: true, sbFront: '', sbSide: '', sbRear: '', coverage: '', far: '', storeys: 2, floorH: 3, split: false, splitStep: 1.5 };
 const num = (v) => { const t = String(v ?? '').trim(); if (t === '') return null; const n = Number(t); return Number.isFinite(n) ? n : null; };
 
 export function installLots(C) {
@@ -87,50 +87,108 @@ export function installLots(C) {
   }
   const edgesOf = (lot) => { if (!lot.edges || lot.edges.length !== lot.ring.length) lot.edges = autoEdges(lot); return lot.edges; };
 
-  // ------------------------------------------------------------ one lot: envelope, mass and figures
+  // ------------------------------------------------------------ one lot: frame, envelope grid
+  // Everything is worked in a frame lined up with the lot's frontage: u along the front boundary, v into the lot. A grid in
+  // that frame keeps the envelope's edges straight on rectangular lots, and the building's blocks square to the street.
+  function frameOf(ring, cls) {
+    let best = -1, bl = 0; const n = ring.length;
+    for (let pass = 0; pass < 2 && best < 0; pass++) for (let i = 0; i < n; i++) { if (pass === 0 && cls[i] !== 'front') continue; const a = ring[i], b = ring[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L > bl) { bl = L; best = i; } }
+    const a = ring[best], b = ring[(best + 1) % n], U = [(b[0] - a[0]) / bl, (b[1] - a[1]) / bl]; let V = [-U[1], U[0]];
+    if (!pip(ring, (a[0] + b[0]) / 2 + V[0] * 0.5, (a[1] + b[1]) / 2 + V[1] * 0.5)) V = [-V[0], -V[1]];
+    return { o: a, U, V };
+  }
   function buildLot(lot) {
     const R = lot.rules, maxH = num(R.maxH), rpH = num(R.rpH), rpA = num(R.rpA), sb = { front: num(R.sbFront) || 0, side: num(R.sbSide) || 0, rear: num(R.sbRear) || 0 }, rpOn = { front: !!R.rpFront, side: !!R.rpSide, rear: !!R.rpRear };
     const ring = local(lot), n = ring.length, cls = edgesOf(lot), lotArea = Math.abs(ringArea(ring)), res = { lotArea, ok: false };
     if (lot.type === 'road') return { ...res, road: true };
     if (!(maxH > 0)) return { ...res, why: 'no height limit entered' };
-    const tanA = rpH != null && rpA != null ? Math.tan(rpA * Math.PI / 180) : null;
+    const tanA = rpH != null && rpA != null ? Math.tan(rpA * Math.PI / 180) : null, F = frameOf(ring, cls), P = (u, v) => [F.o[0] + u * F.U[0] + v * F.V[0], F.o[1] + u * F.U[1] + v * F.V[1]], Q = (x, y) => [(x - F.o[0]) * F.U[0] + (y - F.o[1]) * F.U[1], (x - F.o[0]) * F.V[0] + (y - F.o[1]) * F.V[1]];
     const edges = []; for (let i = 0; i < n; i++) { const a = ring[i], b = ring[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.02) continue; const m = Math.max(1, Math.ceil(L)), gs = []; for (let t = 0; t <= m; t++) gs.push(gAt(a[0] + (b[0] - a[0]) * t / m, a[1] + (b[1] - a[1]) * t / m)); edges.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1], L, cls: cls[i], gs }); }
     const near = (x, y, e) => { const dx = e.x1 - e.x0, dy = e.y1 - e.y0, t = Math.max(0, Math.min(1, ((x - e.x0) * dx + (y - e.y0) * dy) / (e.L * e.L))); return [Math.hypot(x - (e.x0 + t * dx), y - (e.y0 + t * dy)), t]; };
-    let minx = 1e12, miny = 1e12, maxx = -1e12, maxy = -1e12; for (const p of ring) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]); }
-    const c = Math.min(1, Math.max(0.25, Math.sqrt((maxx - minx) * (maxy - miny) / 40000))), GW = Math.ceil((maxx - minx) / c) + 1, GH = Math.ceil((maxy - miny) / c) + 1, VW = GW + 1, cell = c * c;
+    let u0 = 1e12, v0 = 1e12, u1 = -1e12, v1 = -1e12; for (const p of ring) { const [u, v] = Q(p[0], p[1]); u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+    const c = Math.min(0.5, Math.max(0.25, Math.sqrt((u1 - u0) * (v1 - v0) / 40000))), GW = Math.ceil((u1 - u0) / c) + 1, GH = Math.ceil((v1 - v0) / c) + 1, VW = GW + 1, cell = c * c;
     const B = new Uint8Array(GW * GH); let nB = 0;
-    for (let i = 0; i < GH; i++) for (let j = 0; j < GW; j++) { const x = minx + (j + 0.5) * c, y = miny + (i + 0.5) * c; if (!pip(ring, x, y)) continue; let ok = true; for (const e of edges) if (near(x, y, e)[0] < sb[e.cls]) { ok = false; break; } if (ok) { B[i * GW + j] = 1; nB++; } }
+    for (let i = 0; i < GH; i++) for (let j = 0; j < GW; j++) { const [x, y] = P(u0 + (j + 0.5) * c, v0 + (i + 0.5) * c); if (!pip(ring, x, y)) continue; let ok = true; for (const e of edges) if (near(x, y, e)[0] < sb[e.cls] - 1e-6) { ok = false; break; } if (ok) { B[i * GW + j] = 1; nB++; } }
     if (!nB) return { ...res, why: 'the setbacks leave no buildable area' };
-    // envelope height and ground at grid corners
+    const hAt = (x, y) => { const g = gAt(x, y); let h = g + maxH; if (tanA != null) for (const e of edges) { if (!rpOn[e.cls]) continue; const [d, t] = near(x, y, e), gi = t * (e.gs.length - 1), g0 = e.gs[Math.floor(gi)], g1 = e.gs[Math.min(e.gs.length - 1, Math.floor(gi) + 1)]; h = Math.min(h, g0 + (g1 - g0) * (gi - Math.floor(gi)) + rpH + tanA * d); } return [Math.max(h, g), g]; };
     const H = new Float32Array(VW * (GH + 1)).fill(NaN), Gd = new Float32Array(VW * (GH + 1)).fill(NaN);
     for (let i = 0; i <= GH; i++) for (let j = 0; j <= GW; j++) { if (!((i < GH && j < GW && B[i * GW + j]) || (i > 0 && j < GW && B[(i - 1) * GW + j]) || (i < GH && j > 0 && B[i * GW + j - 1]) || (i > 0 && j > 0 && B[(i - 1) * GW + j - 1]))) continue;
-      const k = i * VW + j, x = minx + j * c, y = miny + i * c, g = gAt(x, y); let h = g + maxH;
+      const k = i * VW + j, [x, y] = P(u0 + j * c, v0 + i * c), g = gAt(x, y); let h = g + maxH;
       if (tanA != null) for (const e of edges) { if (!rpOn[e.cls]) continue; const [d, t] = near(x, y, e), gi = t * (e.gs.length - 1), g0 = e.gs[Math.floor(gi)], g1 = e.gs[Math.min(e.gs.length - 1, Math.floor(gi) + 1)]; h = Math.min(h, g0 + (g1 - g0) * (gi - Math.floor(gi)) + rpH + tanA * d); }
       H[k] = Math.max(h, g); Gd[k] = g; }
-    // envelope surface (sloping top following the planes) with walls
-    const ep = [], ei = [], V = new Int32Array(VW * (GH + 1)).fill(-1), Vg = new Int32Array(VW * (GH + 1)).fill(-1);
-    const vt = (k) => { if (V[k] < 0) { const i = (k / VW) | 0, j = k - i * VW; V[k] = ep.length / 3; ep.push(minx + j * c, H[k], -(miny + i * c)); } return V[k]; }, vg = (k) => { if (Vg[k] < 0) { const i = (k / VW) | 0, j = k - i * VW; Vg[k] = ep.length / 3; ep.push(minx + j * c, Gd[k] - 0.2, -(miny + i * c)); } return Vg[k]; };
-    for (let i = 0; i < GH; i++) for (let j = 0; j < GW; j++) { if (!B[i * GW + j]) continue; const a = i * VW + j, b = a + 1, d = a + VW, e2 = d + 1; ei.push(vt(a), vt(e2), vt(b), vt(a), vt(d), vt(e2)); const wall = (p, q) => ei.push(vt(p), vg(p), vg(q), vt(p), vg(q), vt(q));
-      if (i === 0 || !B[(i - 1) * GW + j]) wall(b, a); if (i === GH - 1 || !B[(i + 1) * GW + j]) wall(d, e2); if (j === 0 || !B[i * GW + j - 1]) wall(a, d); if (j === GW - 1 || !B[i * GW + j + 1]) wall(e2, b); }
-    // ---- complying mass
-    // distance (m) from each buildable cell to the nearest setback line: used to pull the footprint in evenly
-    const D = new Float32Array(GW * GH); for (let i = 0; i < GH; i++) for (let j = 0; j < GW; j++) { const k = i * GW + j; if (!B[k]) continue; const x = minx + (j + 0.5) * c, y = miny + (i + 0.5) * c; let d = 1e9; for (const e of edges) d = Math.min(d, near(x, y, e)[0] - sb[e.cls]); D[k] = d; }
-    const cov = num(R.coverage), far = num(R.far), storeys = Math.max(1, Math.round(num(R.storeys) || 1)), fh = Math.max(2.2, num(R.floorH) || 3), order = []; for (let k = 0; k < GW * GH; k++) if (B[k]) order.push(k); order.sort((p, q) => D[q] - D[p]);       // innermost first
-    const fpMax = cov != null && cov > 0 ? Math.min(nB, Math.floor(cov / 100 * lotArea / cell)) : nB, F = new Uint8Array(GW * GH); for (let q = 0; q < fpMax; q++) F[order[q]] = 1;
-    // floor level: one platform at the average ground under the footprint, or stepped with the ground (split level)
-    const gC = (k) => { const i = (k / GW) | 0, j = k - i * GW, a = i * VW + j; return (Gd[a] + Gd[a + 1] + Gd[a + VW] + Gd[a + VW + 1]) / 4; }, eC = (k) => { const i = (k / GW) | 0, j = k - i * GW, a = i * VW + j; return Math.min(H[a], H[a + 1], H[a + VW], H[a + VW + 1]); };
-    let gsum = 0, gmin = 1e9, cnt = 0; for (let q = 0; q < fpMax; q++) { const g = gC(order[q]); gsum += g; gmin = Math.min(gmin, g); cnt++; } const gmean = gsum / Math.max(1, cnt), step = Math.max(0.3, num(R.splitStep) || 1.5);
-    const Z0 = new Float32Array(GW * GH), K = new Uint8Array(GW * GH); let gfa = 0;
-    for (let q = 0; q < fpMax; q++) { const k = order[q], z0 = R.split ? gmin + Math.floor((gC(k) - gmin) / step + 1e-6) * step : gmean; Z0[k] = z0; const kk = Math.max(0, Math.min(storeys, Math.floor((eC(k) - z0) / fh + 1e-6))); K[k] = kk; gfa += kk * cell; if (!kk) F[k] = 0; }
-    if (far != null && far > 0) { const cap = far * lotArea; for (let lvl = storeys; lvl >= 1 && gfa > cap; lvl--) for (let q = fpMax - 1; q >= 0 && gfa > cap; q--) { const k = order[q]; if (K[k] === lvl) { K[k]--; gfa -= cell; if (!K[k]) F[k] = 0; } } }
-    const mp = [], mi = [], bot = gmin - 0.6; let fp = 0, hmax = 0, kmax = 0;
-    const quad = (p0, p1, p2, p3) => { const b = mp.length / 3; mp.push(...p0, ...p1, ...p2, ...p3); mi.push(b, b + 1, b + 2, b, b + 2, b + 3); };
-    const top = (k) => F[k] ? Z0[k] + K[k] * fh : -1e9;
-    for (let i = 0; i < GH; i++) for (let j = 0; j < GW; j++) { const k = i * GW + j; if (!F[k]) continue; fp++; const T = top(k), x0 = minx + j * c, x1 = x0 + c, y0 = miny + i * c, y1 = y0 + c; hmax = Math.max(hmax, T - gC(k)); kmax = Math.max(kmax, K[k]);
-      { const b0 = mp.length / 3; mp.push(x0, T, -y0, x1, T, -y0, x1, T, -y1, x0, T, -y1); mi.push(b0, b0 + 2, b0 + 1, b0, b0 + 3, b0 + 2); }
-      const side = (kn, ax, ay, bx, by) => { const Tn = kn < 0 ? -1e9 : top(kn); if (Tn >= T - 1e-6) return; const lo = Math.max(Tn, bot); quad([ax, T, -ay], [ax, lo, -ay], [bx, lo, -by], [bx, T, -by]); };
-      side(i > 0 ? k - GW : -1, x1, y0, x0, y0); side(i < GH - 1 ? k + GW : -1, x0, y1, x1, y1); side(j > 0 ? k - 1 : -1, x0, y0, x0, y1); side(j < GW - 1 ? k + 1 : -1, x1, y1, x1, y0); }
-    return { ...res, ok: true, env: { pos: ep, idx: ei }, mass: fp ? { pos: mp, idx: mi } : null, buildable: nB * cell, footprint: fp * cell, coverage: 100 * fp * cell / lotArea, gfa, far: gfa / lotArea, storeys: kmax, height: hmax, cell: c };
+    const ep = [], ei = [], Vt = new Int32Array(VW * (GH + 1)).fill(-1), Vg = new Int32Array(VW * (GH + 1)).fill(-1);
+    const vt = (k) => { if (Vt[k] < 0) { const i = (k / VW) | 0, j = k - i * VW, [x, y] = P(u0 + j * c, v0 + i * c); Vt[k] = ep.length / 3; ep.push(x, H[k], -y); } return Vt[k]; }, vg = (k) => { if (Vg[k] < 0) { const i = (k / VW) | 0, j = k - i * VW, [x, y] = P(u0 + j * c, v0 + i * c); Vg[k] = ep.length / 3; ep.push(x, Gd[k] - 0.2, -y); } return Vg[k]; };
+    for (let i = 0; i < GH; i++) for (let j = 0; j < GW; j++) { if (!B[i * GW + j]) continue; const a = i * VW + j, b = a + 1, d = a + VW, e2 = d + 1; ei.push(vt(a), vt(b), vt(e2), vt(a), vt(e2), vt(d)); const wall = (p, q) => ei.push(vt(p), vg(p), vg(q), vt(p), vg(q), vt(q));
+      }
+    // walls and outline follow the setback line itself (straight), not the grid
+    const offs = cls.map(cn => sb[cn]), ins = offs.some(o => o > 0) ? insetRing(ring, offs) : ring, wp = [], wi = [], ol = [];
+    for (let k = 0; k < ins.length; k++) { const a = ins[k], b = ins[(k + 1) % ins.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.05) continue; const m = Math.max(1, Math.ceil(L / 0.5)); let prev = null;
+      for (let t = 0; t <= m; t++) { const x = a[0] + (b[0] - a[0]) * t / m, y = a[1] + (b[1] - a[1]) * t / m, [h, g] = hAt(x, y), cur = [x, y, h, g]; if (prev) { const q = wp.length / 3; wp.push(prev[0], prev[2], -prev[1], prev[0], prev[3] - 0.2, -prev[1], x, g - 0.2, -y, x, h, -y); wi.push(q, q + 1, q + 2, q, q + 2, q + 3); ol.push(prev[0], prev[2], -prev[1], x, h, -y); } prev = cur; }
+      const [h0, g0] = hAt(a[0], a[1]); ol.push(a[0], g0, -a[1], a[0], h0, -a[1]); }
+    // envelope height at any plan point inside the buildable area (lowest of the cell's corners: conservative); -Infinity outside it
+    const envAt = (x, y) => { const [u, v] = Q(x, y), j = Math.floor((u - u0) / c), i = Math.floor((v - v0) / c); if (i < 0 || j < 0 || i >= GH || j >= GW || !B[i * GW + j]) return -Infinity; const a = i * VW + j; return Math.min(H[a], H[a + 1], H[a + VW], H[a + VW + 1]); };
+    return { ...res, ok: true, env: { pos: ep, idx: ei, wpos: wp, widx: wi, outline: ol }, F, P, Q, envAt, buildable: nB * cell, grid: { u0, v0, c, GW, GH, B } };
+  }
+
+  // ------------------------------------------------------------ the building: rectangular blocks
+  // Typologies set the footprint's proportions: depth range, widest frontage, and party walls for attached units.
+  const TYPES = { house: { name: 'Detached house', dmin: 8, dmax: 14, wmax: 20, unit: 0 }, duplex: { name: 'Duplex', dmin: 9, dmax: 14, wmax: 24, unit: -2 }, terrace: { name: 'Terraced houses', dmin: 9, dmax: 14, wmax: 60, unit: 6 }, apartment: { name: 'Apartment block', dmin: 12, dmax: 18, wmax: 50, unit: 0 } };
+  const typeOf = (R) => { const t = TYPES[R.typology] || TYPES.house; return { ...t, dmin: num(R.depthMin) ?? t.dmin, dmax: num(R.depthMax) ?? t.dmax, wmax: num(R.widthMax) ?? t.wmax, unit: R.typology === 'terrace' ? (num(R.unitW) ?? t.unit) : t.unit }; };
+  // Largest footprint of the typology's depth that fits the buildable area, nearest the front, no larger than the coverage allows.
+  function autoRect(lot, r) {
+    const R = lot.rules, T = typeOf(R), cov = num(R.coverage), fh = Math.max(2.2, num(R.floorH) || 3), { u0, v0, c, GW, GH, B } = r.grid, mc = Math.max(c, 0.5), s = Math.round(mc / c);
+    const W = Math.floor(GW / s), Hh = Math.floor(GH / s), ok = new Uint8Array(W * Hh);
+    for (let i = 0; i < Hh; i++) for (let j = 0; j < W; j++) { let all = true; for (let a = 0; a < s && all; a++) for (let b = 0; b < s && all; b++) if (!B[(i * s + a) * GW + j * s + b]) all = false; if (!all) continue; const [x, y] = r.P(u0 + (j + 0.5) * mc, v0 + (i + 0.5) * mc); if (r.envAt(x, y) - gAt(x, y) >= fh) ok[i * W + j] = 1; }
+    const up = new Int32Array(W * Hh); for (let i = Hh - 1; i >= 0; i--) for (let j = 0; j < W; j++) up[i * W + j] = ok[i * W + j] ? 1 + (i + 1 < Hh ? up[(i + 1) * W + j] : 0) : 0;
+    const Af = cov != null && cov > 0 ? cov / 100 * r.lotArea : Infinity; let best = null;
+    for (let d = T.dmax; d >= T.dmin - 1e-6; d -= 0.5) { const h = Math.round(d / mc); if (h < 1) continue;
+      for (let i = 0; i + h <= Hh; i++) { let run = 0; for (let j = 0; j <= W; j++) { if (j < W && up[i * W + j] >= h) { run++; continue; } if (run) { const w = Math.min(run * mc, T.wmax, Af / (h * mc)), area = w * h * mc; if (w >= 4 && (!best || area > best.area + 0.5 || (Math.abs(area - best.area) <= 0.5 && i < best.i))) best = { area, i, j0: j - run, run, w, d: h * mc }; } run = 0; } } }
+    if (!best) { // nothing of the typology's depth fits: the deepest shallower block that does (no shallower than 5 m)
+      for (let d = T.dmin - 0.5; d >= 5 - 1e-6 && !best; d -= 0.5) { const h = Math.round(d / mc); if (h < 1) continue;
+        for (let i = 0; i + h <= Hh; i++) { let run = 0; for (let j = 0; j <= W; j++) { if (j < W && up[i * W + j] >= h) { run++; continue; } if (run) { const w = Math.min(run * mc, T.wmax, Af / (h * mc)), area = w * h * mc; if (w >= 4 && (!best || area > best.area + 0.5 || (Math.abs(area - best.area) <= 0.5 && i < best.i))) best = { area, i, j0: j - run, run, w, d: h * mc }; } run = 0; } } }
+      if (!best) return null; }
+    const uc = u0 + (best.j0 + best.run / 2) * mc, vc = v0 + best.i * mc + best.d / 2, [cx, cy] = r.P(uc, vc);
+    return { cx, cy, ang: Math.atan2(r.F.U[1], r.F.U[0]), w: best.w, d: best.d, auto: true };
+  }
+  // Storeys: each one is the largest rectangle, inside the one below, that stays under the envelope. Split level: front and
+  // rear halves each find their own floor level.
+  function massOf(lot, r) {
+    const R = lot.rules, T = typeOf(R), storeys = Math.max(1, Math.round(num(R.storeys) || 1)), fh = Math.max(2.2, num(R.floorH) || 3), far = num(R.far), cov = num(R.coverage);
+    const rect = lot.rect && !lot.rect.auto ? lot.rect : (lot.rect = autoRect(lot, r)); if (!rect) return { why: 'no rectangle of the typology fits the buildable area' };
+    const A = [Math.cos(rect.ang), Math.sin(rect.ang)], Bv = [-A[1], A[0]], mc = 0.5, na = Math.max(1, Math.round(rect.w / mc)), nb = Math.max(1, Math.round(rect.d / mc)), ca = rect.w / na, cb = rect.d / nb;
+    const at = (ia, ib) => [rect.cx + (-rect.w / 2 + (ia + 0.5) * ca) * A[0] + (-rect.d / 2 + (ib + 0.5) * cb) * Bv[0], rect.cy + (-rect.w / 2 + (ia + 0.5) * ca) * A[1] + (-rect.d / 2 + (ib + 0.5) * cb) * Bv[1]];
+    const env = new Float32Array(na * nb), gr = new Float32Array(na * nb); for (let ib = 0; ib < nb; ib++) for (let ia = 0; ia < na; ia++) { const [x, y] = at(ia, ib); env[ib * na + ia] = r.envAt(x, y); gr[ib * na + ia] = gAt(x, y); }
+    // which way is the front: the end of the rectangle nearer the lot's front edge
+    const [, vC] = r.Q(rect.cx, rect.cy), [, vF] = r.Q(rect.cx + Bv[0], rect.cy + Bv[1]), frontAtLowB = vF > vC;
+    const parts = R.split ? [[0, Math.floor(nb / 2)], [Math.floor(nb / 2), nb]] : [[0, nb]], step = Math.max(0.3, num(R.splitStep) || 1.5), boxes = []; let trimmed = false;
+    const largest = (mask, ia0, ia1, ib0, ib1) => { const w = ia1 - ia0, hgt = new Int32Array(w); let best = null; for (let ib = ib0; ib < ib1; ib++) { for (let k = 0; k < w; k++) hgt[k] = mask[ib * na + ia0 + k] ? hgt[k] + 1 : 0; const st = []; for (let k = 0; k <= w; k++) { const hk = k < w ? hgt[k] : 0; let start = k; while (st.length && st[st.length - 1][1] >= hk) { const [s0, h0] = st.pop(), area = h0 * (k - s0); if (!best || area > best.area) best = { area, a0: ia0 + s0, a1: ia0 + k, b0: ib - h0 + 1, b1: ib + 1 }; start = s0; } st.push([start, hk]); } } return best; };
+    let gmin = Infinity; for (const g of gr) gmin = Math.min(gmin, g);
+    for (const [pb0, pb1] of parts) {
+      let gs = 0, nn = 0; for (let ib = pb0; ib < pb1; ib++) for (let ia = 0; ia < na; ia++) { gs += gr[ib * na + ia]; nn++; } let z0 = gs / Math.max(1, nn);
+      if (R.split) z0 = gmin + Math.round((z0 - gmin) / step) * step;
+      let prev = { a0: 0, a1: na, b0: pb0, b1: pb1 }, bottom = gmin - 0.3;
+      for (let s = 1; s <= storeys; s++) { const top = z0 + s * fh, mask = new Uint8Array(na * nb); for (let ib = prev.b0; ib < prev.b1; ib++) for (let ia = prev.a0; ia < prev.a1; ia++) if (env[ib * na + ia] >= top - 1e-3) mask[ib * na + ia] = 1;
+        const b = largest(mask, prev.a0, prev.a1, prev.b0, prev.b1); if (!b || b.area * ca * cb < Math.max(15, 0.2 * na * (pb1 - pb0) * ca * cb)) break;
+        if (s === 1 && b.area < na * (pb1 - pb0)) trimmed = true; boxes.push({ a0: b.a0, a1: b.a1, b0: b.b0, b1: b.b1, z0: bottom, z1: top, s, z0f: z0 }); prev = b; bottom = top; } }
+    if (!boxes.length) return { why: 'not even one storey fits under the envelope at this position' };
+    const area = (x) => (x.a1 - x.a0) * ca * (x.b1 - x.b0) * cb;
+    let gfa = boxes.reduce((t, x) => t + area(x), 0);
+    if (far != null && far > 0 && gfa > far * r.lotArea + 0.5) { const cap = far * r.lotArea; boxes.sort((p, q) => q.s - p.s);
+      for (const x of boxes) { if (gfa <= cap) break; const over = gfa - cap, ar = area(x); if (ar - over >= Math.max(15, 3 * (x.b1 - x.b0) * cb)) { const keep = Math.max(1, Math.round((ar - over) / ((x.b1 - x.b0) * cb * ca))), cut = (x.a1 - x.a0) - keep; x.a0 += Math.floor(cut / 2); x.a1 = x.a0 + keep; gfa -= ar - area(x); } else { gfa -= ar; x.gone = true; } }
+      for (let k = boxes.length - 1; k >= 0; k--) if (boxes[k].gone) boxes.splice(k, 1);
+      // nothing may float over a removed storey
+      boxes.sort((p, q) => p.s - q.s); }
+    const fp = boxes.filter(x => x.s === 1).reduce((t, x) => t + area(x), 0), kmax = Math.max(...boxes.map(x => x.s));
+    // geometry: one box per storey, walls and roof (no floors), party-wall lines for attached units
+    const pos = [], idx = [], lines = [], corner = (ia, ib) => [rect.cx + (-rect.w / 2 + ia * ca) * A[0] + (-rect.d / 2 + ib * cb) * Bv[0], rect.cy + (-rect.w / 2 + ia * ca) * A[1] + (-rect.d / 2 + ib * cb) * Bv[1]];
+    const quad = (p, q, r2, s2) => { const b = pos.length / 3; pos.push(...p, ...q, ...r2, ...s2); idx.push(b, b + 1, b + 2, b, b + 2, b + 3); };
+    const units = T.unit > 0 ? Math.max(1, Math.round(rect.w / T.unit)) : T.unit < 0 ? -T.unit : 1; let hmax = 0;
+    for (const x of boxes) { const c00 = corner(x.a0, x.b0), c10 = corner(x.a1, x.b0), c11 = corner(x.a1, x.b1), c01 = corner(x.a0, x.b1), lo = x.z0, hi = x.z1, P3 = (p, z) => [p[0], z, -p[1]];
+      quad(P3(c00, hi), P3(c01, hi), P3(c11, hi), P3(c10, hi)); quad(P3(c00, lo), P3(c00, hi), P3(c10, hi), P3(c10, lo)); quad(P3(c10, lo), P3(c10, hi), P3(c11, hi), P3(c11, lo)); quad(P3(c11, lo), P3(c11, hi), P3(c01, hi), P3(c01, lo)); quad(P3(c01, lo), P3(c01, hi), P3(c00, hi), P3(c00, lo));
+      hmax = Math.max(hmax, hi - gAt(...corner((x.a0 + x.a1) / 2, (x.b0 + x.b1) / 2)));
+      for (let k = 1; k < units; k++) { const ia = na * k / units; if (ia <= x.a0 + 0.01 || ia >= x.a1 - 0.01) continue; const f = corner(ia, x.b0), bk = corner(ia, x.b1); lines.push(...P3(f, lo + 0.3), ...P3(f, hi + 0.02), ...P3(f, hi + 0.02), ...P3(bk, hi + 0.02), ...P3(bk, hi + 0.02), ...P3(bk, lo + 0.3)); } }
+    const outline = [corner(0, 0), corner(na, 0), corner(na, nb), corner(0, nb)];
+    return { ok: true, pos, idx, lines, outline, footprint: fp, coverage: 100 * fp / r.lotArea, gfa, far: gfa / r.lotArea, storeys: kmax, height: hmax, trimmed, overCov: cov != null && cov > 0 && fp > cov / 100 * r.lotArea + 0.5, units, typology: T.name, frontAtLowB };
   }
 
   // ------------------------------------------------------------ drawing
@@ -140,31 +198,84 @@ export function installLots(C) {
     const n = ring.length, sign = ringArea(ring) > 0 ? 1 : -1, ln = []; for (let i = 0; i < n; i++) { const a = ring[i], b = ring[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -sign * (b[1] - a[1]) / L, ny = sign * (b[0] - a[0]) / L; ln.push({ px: a[0] + nx * offs[i], py: a[1] + ny * offs[i], dx: (b[0] - a[0]) / L, dy: (b[1] - a[1]) / L }); }
     const out = []; for (let i = 0; i < n; i++) { const p = ln[(i + n - 1) % n], q = ln[i], den = p.dx * q.dy - p.dy * q.dx; if (Math.abs(den) < 1e-6) out.push([q.px, q.py]); else { const t = ((q.px - p.px) * q.dy - (q.py - p.py) * q.dx) / den; out.push([p.px + p.dx * t, p.py + p.dy * t]); } } return out;
   }
+  const massMesh = (lot, m, col) => {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(m.pos, 3)); g.setIndex(m.idx); g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, clay(S.massSel === lot ? '#e0663a' : col)); mesh.castShadow = true; mesh.receiveShadow = true; mesh.userData.lot = lot; const grp = new THREE.Group(); grp.add(mesh); grp.userData.lot = lot;
+    if (m.lines.length) { const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(m.lines, 3)); const l = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: '#5b4a3a' })); l.raycast = () => {}; grp.add(l); }
+    if (lot.rect && !lot.rect.auto) { const seg = []; for (let i = 0; i < 4; i++) drapeSeg(m.outline[i], m.outline[(i + 1) % 4], seg, 0.25); const l = fat(seg, m.trimmed ? '#c0392b' : '#d98a2b', 0.12); grp.add(l); }
+    return grp; };
   function redraw() {
     for (const k of ['lines', 'env']) if (G[k]) { G[k].removeFromParent(); G[k].traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); G[k] = null; }
     { const old = S.layers.find(l => l.lot); if (old) { S.lotMassColor = old.color; S.lotMassVisible = old.visible; } }
     S.layers.filter(l => l.lot).forEach(removeLayer);
-    if (!S.lots.length || !S.meta) { renderList(); renderKey(); dirty(); return; }
-    const lines = new THREE.Group(), env = new THREE.Group(), bSeg = [], sSeg = [], massGeo = [], col = S.lotMassColor || '#d98a2b';
+    if (!S.lots.length || !S.meta) { deselectMass(); renderList(); renderKey(); dirty(); return; }
+    const lines = new THREE.Group(), env = new THREE.Group(), bSeg = [], sSeg = [], col = S.lotMassColor || '#d98a2b', masses = new THREE.Group(); masses.name = 'Complying mass';
     for (const lot of S.lots) {
       const ring = local(lot), n = ring.length; for (let i = 0; i < n; i++) drapeSeg(ring[i], ring[(i + 1) % n], bSeg, 0.2);
-      const r = lot.result = buildLot(lot); if (!r.ok) continue;
+      const r = lot._r = buildLot(lot); lot.result = r; if (!r.ok) continue;
       const cls = edgesOf(lot), R = lot.rules, offs = cls.map(cn => num(R[{ front: 'sbFront', side: 'sbSide', rear: 'sbRear' }[cn]]) || 0);
-      if (offs.some(o => o > 0)) { const ins = insetRing(ring, offs); let carry = 0; for (let i = 0; i < ins.length; i++) { const a = ins[i], b = ins[(i + 1) % ins.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.05) continue; let t = -carry; while (t < L) { const t0 = Math.max(0, t), t1 = Math.min(L, t + 1.0); if (t1 > t0) drapeSeg([a[0] + (b[0] - a[0]) * t0 / L, a[1] + (b[1] - a[1]) * t0 / L], [a[0] + (b[0] - a[0]) * t1 / L, a[1] + (b[1] - a[1]) * t1 / L], sSeg, 0.22); t += 1.7; } carry = 0; } }
+      if (offs.some(o => o > 0)) { const ins = insetRing(ring, offs); for (let i = 0; i < ins.length; i++) { const a = ins[i], b = ins[(i + 1) % ins.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.05) continue; for (let t = 0; t < L; t += 1.7) { const t1 = Math.min(L, t + 1.0); drapeSeg([a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L], [a[0] + (b[0] - a[0]) * t1 / L, a[1] + (b[1] - a[1]) * t1 / L], sSeg, 0.22); } } }
       const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.Float32BufferAttribute(r.env.pos, 3)); eg.setIndex(r.env.idx); eg.computeVertexNormals();
-      const shell = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: '#6d8fb3', transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide })); shell.raycast = () => {};
-      const ed = new THREE.LineSegments(new THREE.EdgesGeometry(eg, 35), new THREE.LineBasicMaterial({ color: '#4d6f93', transparent: true, opacity: 0.65 })); ed.raycast = () => {}; env.add(shell, ed);
-      if (r.mass) massGeo.push(r.mass);
+      const shell = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: '#6d8fb3', transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide })); shell.raycast = () => {};
+      const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(r.env.wpos, 3)); wg.setIndex(r.env.widx); const walls = new THREE.Mesh(wg, shell.material); walls.raycast = () => {};
+      const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(r.env.outline, 3)); const ed = new THREE.LineSegments(og, new THREE.LineBasicMaterial({ color: '#4d6f93', transparent: true, opacity: 0.75 })); ed.raycast = () => {}; env.add(shell, walls, ed);
+      const m = massOf(lot, r); lot.result = { ...r, ...m, ok: !!m.ok, why: m.why }; if (m.ok) masses.add(massMesh(lot, m, col));
     }
     if (bSeg.length) lines.add(fat(bSeg, '#20242a', 0.22)); if (sSeg.length) { const l = fat(sSeg, '#c0392b', 0.16); l.userData.setback = true; lines.add(l); }
     lines.children.forEach(l => { l.visible = l.userData.setback ? $('lotShowS').checked : $('lotShowB').checked; }); env.visible = $('lotShowE').checked;
     world.add(lines, env); G.lines = lines; G.env = env;
-    if (massGeo.length) { const pos = [], idx = []; for (const m of massGeo) { const b = pos.length / 3; for (const v of m.pos) pos.push(v); for (const q of m.idx) idx.push(q + b); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-      const mesh = new THREE.Mesh(g, clay(col)); mesh.castShadow = true; mesh.receiveShadow = true; mesh.raycast = () => {}; const grp = new THREE.Group(); grp.add(mesh); grp.name = 'Complying mass'; world.add(grp);
-      S.layers.push({ id: 'lotmass', name: 'Complying mass (lots)', kind: 'proposal', lot: true, object: grp, inner: grp, raw: mesh, color: col, visible: S.lotMassVisible !== false, note: 'rules as entered', up: 'y', unit: 1 }); grp.visible = S.lotMassVisible !== false; }
+    if (masses.children.length) { world.add(masses); S.layers.push({ id: 'lotmass', name: 'Complying mass (lots)', kind: 'proposal', lot: true, object: masses, inner: masses, raw: masses, color: col, visible: S.lotMassVisible !== false, note: 'rules as entered', up: 'y', unit: 1 }); masses.visible = S.lotMassVisible !== false; G.masses = masses; } else G.masses = null;
+    if (S.massSel && !S.lots.includes(S.massSel)) deselectMass(); else if (S.massSel) { placeProxy(S.massSel); syncMassUI(); recolour(); }
     renderLayers(); renderList(); renderKey(); dirty();
   }
+  // Rebuild one lot's building only (while dragging): the envelope is kept from the last full rebuild.
+  function updateMass(lot) {
+    const r = lot._r; if (!r || !r.ok || !G.masses) return; const old = G.masses.children.find(g => g.userData.lot === lot); if (old) { old.removeFromParent(); old.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); }
+    const m = massOf(lot, r); lot.result = { ...r, ...m, ok: !!m.ok, why: m.why }; if (m.ok) G.masses.add(massMesh(lot, m, S.layers.find(l => l.lot)?.color || '#d98a2b'));
+    renderList(); syncMassUI(); dirty();
+  }
+
+  // ------------------------------------------------------------ select, move, rotate and resize a lot's building
+  const proxy = new THREE.Object3D(); world.add(proxy); let massMode = 'translate';
+  function placeProxy(lot) { const R = lot.rect; if (!R) return; proxy.position.set(R.cx, gAt(R.cx, R.cy), -R.cy); proxy.rotation.set(0, R.ang, 0); proxy.scale.set(R.w, 1, R.d); proxy.updateMatrixWorld(); }
+  function setMassMode(m) { massMode = m; C.gizmo.setMode(m); C.gizmo.setSpace(m === 'translate' ? 'world' : 'local'); C.gizmo.showY = m === 'rotate'; C.gizmo.showX = m !== 'rotate'; C.gizmo.showZ = m !== 'rotate'; document.querySelectorAll('[data-mmode]').forEach(b => b.classList.toggle('on', b.dataset.mmode === m)); dirty(); }
+  function selectMass(lot) {
+    if (!lot || !lot.rect) return; C.select(null); S.massSel = lot; if (lot.rect.auto) lot.rect = { ...lot.rect }; placeProxy(lot); C.gizmo.attach(proxy); setMassMode(massMode);
+    $('massEdit').hidden = false; $('massName').textContent = lot.name; syncMassUI(); recolour(); }
+  function deselectMass() { if (!S.massSel) return; S.massSel = null; C.gizmo.detach(); $('massEdit').hidden = true; C.gizmo.setSpace('world'); recolour(); dirty(); }
+  const recolour = () => { if (!G.masses) return; const col = S.layers.find(l => l.lot)?.color || '#d98a2b'; G.masses.children.forEach(g => g.children[0]?.material?.color?.set(g.userData.lot === S.massSel ? '#e0663a' : col)); dirty(); };
+  function syncMassUI() { const lot = S.massSel; if (!lot || !lot.rect) return; const R = lot.rect, r = lot.result || {};
+    $('mW').value = R.w.toFixed(1); $('mD').value = R.d.toFixed(1); $('mRot').value = ((((90 - R.ang * 180 / Math.PI) % 360) + 360) % 360).toFixed(1);
+    $('massInfo').textContent = !r.ok ? (r.why || 'Not built.') : `${r.typology}: ${fmt(r.footprint)} m² footprint, ${r.storeys} storey${r.storeys === 1 ? '' : 's'}, ${fmt(r.gfa)} m² GFA${r.units > 1 ? `, ${r.units} units` : ''}.${r.trimmed ? ' Trimmed where it crosses a setback or the envelope (red outline).' : ''}${r.overCov ? ' Over the coverage entered.' : ''}${R.auto ? ' Placed automatically.' : ' Placed by hand.'}`; }
+  let pend = 0;
+  C.gizmo.addEventListener('objectChange', () => { const lot = S.massSel; if (!lot) return;
+    proxy.rotation.x = 0; proxy.rotation.z = 0; proxy.scale.y = 1; proxy.scale.x = Math.max(3, proxy.scale.x); proxy.scale.z = Math.max(3, proxy.scale.z); proxy.position.y = gAt(proxy.position.x, -proxy.position.z);
+    lot.rect = { cx: proxy.position.x, cy: -proxy.position.z, ang: proxy.rotation.y, w: proxy.scale.x, d: proxy.scale.z, auto: false };
+    if (!pend) pend = requestAnimationFrame(() => { pend = 0; updateMass(lot); }); });
+  C.gizmo.addEventListener('dragging-changed', e => { if (!e.value && S.massSel) { placeProxy(S.massSel); redraw(); } });
+  document.querySelectorAll('[data-mmode]').forEach(b => b.onclick = () => setMassMode(b.dataset.mmode));
+  const fromUI = () => { const lot = S.massSel; if (!lot) return; const R = lot.rect; lot.rect = { ...R, w: Math.max(3, +$('mW').value || R.w), d: Math.max(3, +$('mD').value || R.d), ang: (90 - (+$('mRot').value || 0)) * Math.PI / 180, auto: false }; placeProxy(lot); redraw(); };
+  ['mW', 'mD', 'mRot'].forEach(id => $(id).onchange = fromUI);
+  $('mAuto').onclick = () => { const lot = S.massSel; if (!lot) return; lot.rect = null; redraw(); if (lot.rect) { placeProxy(lot); syncMassUI(); } };
+  $('mDone').onclick = () => deselectMass();
+  S.onSelectProposal = () => deselectMass();
+  window.addEventListener('keydown', e => { if (!S.massSel || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return; const k = e.key.toLowerCase(); if (k === 'escape') deselectMass(); else if (k === 'g') setMassMode('translate'); else if (k === 'r') setMassMode('rotate'); else if (k === 's') setMassMode('scale'); });
+
+  // ------------------------------------------------------------ line the lots up with LINZ: two clicks, a lot corner then the matching title corner
+  let align = null, undo = null;
+  const nearestVertex = (pts, x, y, tol) => { let best = null, bd = tol; for (const p of pts) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = p; } } return best; };
+  $('lotAlign').onclick = () => { if (!S.lots.length) return; align = { stage: 1 }; deselectMass(); toast('Click a corner of your lot boundary (it snaps to the nearest corner within 5 m). Esc to cancel.', 12000); };
+  $('lotAlignUndo').onclick = () => { if (!undo) return; for (const l of S.lots) l.ring = l.ring.map(p => [p[0] - undo[0], p[1] - undo[1]]); for (const l of S.lots) if (l.rect) { l.rect.cx -= undo[0]; l.rect.cy -= undo[1]; } undo = null; $('lotAlignUndo').hidden = true; S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); toast('Lots moved back.', 4000); };
+  window.addEventListener('keydown', e => { if (align && e.key === 'Escape') { align = null; toast('Alignment cancelled.', 3000); } });
+  S.pickHook = (ev) => {
+    if (align) { const gl = S.layers.find(l => l.id === 'ground'), h = gl && C.pick(ev, [gl.object]); if (!h) return true; const x = h.point.x, y = -h.point.z;
+      if (align.stage === 1) { const pts = S.lots.flatMap(l => local(l)), v = nearestVertex(pts, x, y, 5) || [x, y]; align = { stage: 2, from: v }; toast('Now click the matching LINZ title corner (snaps within 5 m).', 12000); return true; }
+      const tv = []; for (const t of S.shp.titles || []) for (const r of t.rings) for (let k = 0; k < r.length; k += 2) { const tx = r[k] - S.origin[0], ty = r[k + 1] - S.origin[1]; if (Math.abs(tx - x) < 6 && Math.abs(ty - y) < 6) tv.push([tx, ty]); }
+      const to = nearestVertex(tv, x, y, 5) || [x, y], dx = to[0] - align.from[0], dy = to[1] - align.from[1]; align = null;
+      for (const l of S.lots) l.ring = l.ring.map(p => [p[0] + dx, p[1] + dy]); for (const l of S.lots) if (l.rect) { l.rect.cx += dx; l.rect.cy += dy; } undo = [dx, dy]; $('lotAlignUndo').hidden = false;
+      S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); toast(`Lots moved ${Math.hypot(dx, dy).toFixed(2)} m (${dx >= 0 ? 'east' : 'west'} ${Math.abs(dx).toFixed(2)} m, ${dy >= 0 ? 'north' : 'south'} ${Math.abs(dy).toFixed(2)} m)${tv.length ? '' : '. No title corner was within 5 m, so it went to the point you clicked'}.`, 10000); return true; }
+    if (G.masses && G.masses.visible) { const h = C.pick(ev, [G.masses]); if (h) { let o = h.object; while (o && !o.userData.lot) o = o.parent; if (o) { selectMass(o.userData.lot); return true; } } }
+    return false; };
 
   // ------------------------------------------------------------ list and figures
   const fmt = (v, d = 0) => v == null ? '–' : v.toLocaleString('en-NZ', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -177,7 +288,7 @@ export function installLots(C) {
       box.append(el('div', { className: 'layer' }, nm, ty, ed, x)); });
     const t = $('lotStats'); t.replaceChildren(); const rows = S.lots.filter(l => l.result);
     if (rows.length) { const th = el('tr', {}, ...['Lot', 'Area', 'Footprint', 'Cover', 'GFA', 'FAR', 'Floors', 'Height'].map(h => el('th', { textContent: h }))); t.append(th);
-      for (const l of rows) { const r = l.result; t.append(el('tr', {}, ...(r.road ? [l.name, fmt(r.lotArea), 'road / access', '', '', '', '', ''] : !r.ok ? [l.name, fmt(r.lotArea), r.why || 'not built', '', '', '', '', ''] : [l.name, fmt(r.lotArea), fmt(r.footprint), fmt(r.coverage, 1) + '%', fmt(r.gfa), fmt(r.far, 2), String(r.storeys), fmt(r.height, 1) + ' m']).map((v, i) => el('td', { textContent: v, style: i ? 'text-align:right' : '' })))); }
+      for (const l of rows) { const r = l.result; t.append(el('tr', {}, ...(r.road ? [l.name, fmt(r.lotArea), 'road / access', '', '', '', '', ''] : !r.ok ? [l.name, fmt(r.lotArea), r.why || 'not built', '', '', '', '', ''] : [l.name, fmt(r.lotArea), fmt(r.footprint), fmt(r.coverage, 1) + '%' + (r.overCov ? ' !' : ''), fmt(r.gfa), fmt(r.far, 2), String(r.storeys), fmt(r.height, 1) + ' m']).map((v, i) => el('td', { textContent: v, style: i ? 'text-align:right' : '' })))); }
       const ok = rows.filter(l => l.result.ok); if (ok.length > 1) t.append(el('tr', {}, ...['Total', fmt(ok.reduce((a, l) => a + l.result.lotArea, 0)), fmt(ok.reduce((a, l) => a + l.result.footprint, 0)), '', fmt(ok.reduce((a, l) => a + l.result.gfa, 0)), '', '', ''].map((v, i) => el('td', { textContent: v, style: 'font-weight:600' + (i ? ';text-align:right' : '') })))); }
   }
 
@@ -212,9 +323,11 @@ export function installLots(C) {
   $('lotRulesAll').onclick = () => openDlg(null); $('lotClear').onclick = () => { S.lots.length = 0; redraw(); };
 
   // ------------------------------------------------------------ rules dialog
-  const FIELDS = ['maxH', 'rpH', 'rpA', 'sbFront', 'sbSide', 'sbRear', 'coverage', 'far', 'storeys', 'floorH', 'splitStep'], CHECKS = ['rpFront', 'rpSide', 'rpRear', 'split'];
-  const setForm = (R) => { for (const f of FIELDS) $('lr_' + f).value = R[f] ?? ''; for (const f of CHECKS) $('lr_' + f).checked = !!R[f]; };
+  const FIELDS = ['typology', 'depthMin', 'depthMax', 'widthMax', 'unitW', 'maxH', 'rpH', 'rpA', 'sbFront', 'sbSide', 'sbRear', 'coverage', 'far', 'storeys', 'floorH', 'splitStep'], CHECKS = ['rpFront', 'rpSide', 'rpRear', 'split'];
+  const setForm = (R) => { for (const f of FIELDS) $('lr_' + f).value = R[f] ?? (f === 'typology' ? 'house' : ''); typeHints(); for (const f of CHECKS) $('lr_' + f).checked = !!R[f]; };
   const getForm = () => { const R = {}; for (const f of FIELDS) R[f] = $('lr_' + f).value.trim(); for (const f of CHECKS) R[f] = $('lr_' + f).checked; return R; };
+  function typeHints() { const t = TYPES[$('lr_typology').value] || TYPES.house; $('lr_depthMin').placeholder = t.dmin; $('lr_depthMax').placeholder = t.dmax; $('lr_widthMax').placeholder = t.wmax; $('lr_unitW').placeholder = t.unit > 0 ? t.unit : '–'; $('lr_unitRow').hidden = $('lr_typology').value !== 'terrace'; }
+  $('lr_typology').onchange = typeHints;
   function drawPlan() {
     const svg = $('lotPlan'); svg.replaceChildren(); $('lotPlanNote').textContent = dlgLot ? 'Click a boundary to change it: front (red), side (blue), rear (green). North is up.' : 'Rules apply to every lot. To set which boundaries are front, side and rear, open Rules on a single lot.'; svg.style.display = dlgLot ? '' : 'none'; if (!dlgLot) return;
     const r = dlgLot.ring; let x0 = 1e12, y0 = 1e12, x1 = -1e12, y1 = -1e12; for (const p of r) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
@@ -230,16 +343,17 @@ export function installLots(C) {
   $('lotPresetDel').onclick = () => { const n = $('lotPreset').value; if (!n) return; const all = presets(); delete all[n]; try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage unavailable */ } fillPresets(); };
   $('lotDlgCancel').onclick = () => { $('lotDlg').hidden = true; };
   $('lotDlgOk').onclick = async () => { const R = getForm(); if (!(num(R.maxH) > 0)) return toast('Enter the maximum height from the plan.', 5000); if ((num(R.rpH) == null) !== (num(R.rpA) == null)) return toast('Enter both the recession plane height and angle, or neither.', 6000);
-    const targets = dlgLot && !$('lr_all').checked ? [dlgLot] : S.lots; for (const l of targets) l.rules = { ...R }; S.lotRules = { ...R }; if (dlgLot) { dlgLot.edges = dlgEdges.slice(); dlgLot.edgesManual = true; }
+    const targets = dlgLot && !$('lr_all').checked ? [dlgLot] : S.lots; for (const l of targets) { l.rules = { ...R }; if (!l.rect || l.rect.auto) l.rect = null; } S.lotRules = { ...R }; if (dlgLot) { dlgLot.edges = dlgEdges.slice(); dlgLot.edgesManual = true; }
     $('lotDlg').hidden = true; await busy('Building the envelopes and complying mass…'); try { redraw(); } finally { await busy(''); }
     const bad = S.lots.filter(l => l.result && !l.result.ok && !l.result.road); if (bad.length) toast(`${bad.length} lot(s) could not be built: ${bad[0].name}: ${bad[0].result.why}.`, 8000); };
 
   // ------------------------------------------------------------ hooks: key, context rebuild, project files
   const prevKey = S.extraKey; S.extraKey = () => { const out = prevKey ? prevKey() : []; if (S.lots.length && G.lines) { if ($('lotShowB').checked) out.push({ label: 'Proposed lot boundary', color: '#20242a', line: true }); if ($('lotShowS').checked && G.lines.children.some(l => l.userData.setback)) out.push({ label: 'Setback line (as entered)', color: '#c0392b', line: true }); if ($('lotShowE').checked && G.env && G.env.children.length) out.push({ label: 'Permitted envelope: height, recession planes, setbacks (as entered)', color: '#6d8fb3' }); } return out; };
   const prevCtx = S.onContext; S.onContext = () => { prevCtx?.(); if (S.lots.length) { S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); } };
-  const snapshot = () => ({ lots: S.lots.map(l => ({ name: l.name, layer: l.layer, ring: l.ring, type: l.type, edges: l.edges, edgesManual: l.edgesManual, rules: l.rules })), show: { b: $('lotShowB').checked, s: $('lotShowS').checked, e: $('lotShowE').checked }, massColor: S.layers.find(l => l.lot)?.color || null, massVisible: S.layers.find(l => l.lot)?.visible !== false });
-  const clear = () => { S.lots.length = 0; redraw(); };
+  const snapshot = () => ({ lots: S.lots.map(l => ({ name: l.name, layer: l.layer, ring: l.ring, type: l.type, edges: l.edges, edgesManual: l.edgesManual, rules: l.rules, rect: l.rect && !l.rect.auto ? l.rect : null })), show: { b: $('lotShowB').checked, s: $('lotShowS').checked, e: $('lotShowE').checked }, massColor: S.layers.find(l => l.lot)?.color || null, massVisible: S.layers.find(l => l.lot)?.visible !== false });
+  const clear = () => { deselectMass(); S.lots.length = 0; redraw(); };
   const restore = (P) => { S.lots.length = 0; if (!P || !P.lots) { redraw(); return; } for (const l of P.lots) S.lots.push({ ...l, rules: { ...RULE_DEFAULTS, ...l.rules } }); if (P.show) { $('lotShowB').checked = P.show.b; $('lotShowS').checked = P.show.s; $('lotShowE').checked = P.show.e; } S.lotMassColor = P.massColor || undefined; S.lotMassVisible = P.massVisible; redraw(); };
   renderList();
-  return { importDxf, redraw, snapshot, clear, restore, buildLot, openDlg };
+  S.onTool = (n) => { if (n !== 'select') return; const box = $('selList'); box.replaceChildren(); for (const l of S.lots.filter(q => q.result?.ok)) { const b = el('button', { textContent: `Building on ${l.name}` }); b.onclick = () => selectMass(l); box.append(b); } for (const L of S.layers.filter(q => q.kind === 'proposal' && !q.lot)) { const b = el('button', { textContent: L.name }); b.onclick = () => C.select(L); box.append(b); } if (!box.children.length) box.append(el('p', { className: 'hint', textContent: 'Nothing to select yet: import lots or add a building model.' })); };
+  return { importDxf, redraw, snapshot, clear, restore, buildLot, openDlg, selectMass, deselectMass };
 }
