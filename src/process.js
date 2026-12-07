@@ -553,10 +553,11 @@ export async function buildClay(pts, opts = {}, progress = async () => {}) {
       const add = opts.osm.filter((p, i) => tot[i + 1] >= 4 && ov[i + 1] < 0.2 * tot[i + 1]); outlines = outlines.concat(add); report.osm_outlines_added = add.length;
     }
   }
+  let oidR = null;
   if (outlines) {
     // Supplied building outlines (LINZ) give the wall lines; the LiDAR gives the heights. An outline is only built
     // where the LiDAR actually shows a building under it, and LiDAR buildings with no outline are kept as they were.
-    const oid = rasterise(outlines, W, H, cell), nO = outlines.length, tot = new Int32Array(nO + 1), hit = new Int32Array(nO + 1);
+    const oid = oidR = rasterise(outlines, W, H, cell), nO = outlines.length, tot = new Int32Array(nO + 1), hit = new Int32Array(nO + 1);
     for (let c = 0; c < N; c++) { const o = oid[c]; if (o) { tot[o]++; if (lmask[c]) hit[o]++; } }
     const use = new Uint8Array(nO + 1); let used = 0, empty = 0, inTile = 0;
     for (let o = 1; o <= nO; o++) { if (tot[o] < 4) continue; inTile++; if (hit[o] >= P.outlineMinCover * tot[o]) { use[o] = 1; used++; } else empty++; }
@@ -1138,7 +1139,11 @@ export async function buildClay(pts, opts = {}, progress = async () => {}) {
   let kept = 0; for (let k = 0; k < n; k++) if (cellOf[k] >= 0) kept++;
   const ppos = new Float32Array(kept * 3), pcls = new Uint8Array(kept); for (let k = 0, o = 0; k < n; k++) if (cellOf[k] >= 0) { ppos[o * 3] = x[k]; ppos[o * 3 + 1] = z[k]; ppos[o * 3 + 2] = -y[k]; pcls[o++] = cls[k]; }
   let debug; if (P.debug) { const pz = new Float32Array(N).fill(NaN); for (let c = 0; c < N; c++) if (reg[c] > 0) { const i = (c / W) | 0; pz[c] = pred(planes[reg[c]], c - i * W, i); } debug = { W, H, cell, mask, lmask, reg, dem, rimTop, pz, tid, ovh, roofRaw, vRuns, slabReg: Uint8Array.from(reg, r => r > 0 && planes[r].slab ? 1 : 0) }; }
-  return { debug, meshes, report, params: P, extent: [W * cell, H * cell], points: { pos: ppos, cls: pcls }, treePoints: { pos: tpos, shade: tshade }, titleLines };
+  // which building each cell belongs to (connected building area), so the viewer can pick and hide one building
+  // one id per LINZ (or OSM) outline where there is one; the rest by connected area. Joined shops stay separate buildings.
+  const blab = new Int32Array(N); { let nO = 0; if (oidR) { for (let c = 0; c < N; c++) if (mask[c] && oidR[c]) { blab[c] = oidR[c]; if (oidR[c] > nO) nO = oidR[c]; } }
+    const rest = new Uint8Array(N); for (let c = 0; c < N; c++) rest[c] = mask[c] && !blab[c] ? 1 : 0; const lr = label(rest, W, H, true).lab; for (let c = 0; c < N; c++) if (lr[c]) blab[c] = nO + lr[c]; }
+  return { debug, meshes, report, params: P, extent: [W * cell, H * cell], points: { pos: ppos, cls: pcls }, treePoints: { pos: tpos, shade: tshade }, titleLines, buildings: { lab: blab, W, H, cell } };
 }
 
 export function toOBJ(meshes, header = '') {                 // Z-up OBJ text for CAD

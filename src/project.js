@@ -62,9 +62,9 @@ export function installProject(C) {
   const geoms = (obj) => { const out = []; obj.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
     obj.traverse(o => { const g = o.geometry; if (!g || !g.attributes.position) return; const src = g.userData.src, rel = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld), ident = rel.equals(new THREE.Matrix4());
       let pos = src ? src.pos : g.attributes.position.array; if (!ident) { pos = new Float32Array(pos); const v = new THREE.Vector3(); for (let i = 0; i < pos.length; i += 3) { v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(rel); pos[i] = v.x; pos[i + 1] = v.y; pos[i + 2] = v.z; } }
-      out.push({ type: o.isPoints ? 'points' : o.isLine ? 'lines' : 'mesh', pos, idx: g.index ? g.index.array : null, shade: src ? src.shade : (g.attributes.shade ? g.attributes.shade.array : null) }); });
+      out.push({ type: o.isPoints ? 'points' : o.isLine ? 'lines' : 'mesh', pos, idx: g.userData.fullIdx || (g.index ? g.index.array : null), shade: src ? src.shade : (g.attributes.shade ? g.attributes.shade.array : null), bid: g.userData.triB || null }); });
     return out; };
-  const build = (id, gs) => { const mk = (q) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(q.pos, 3)); if (q.idx) g.setIndex(new THREE.BufferAttribute(q.idx, 1)); if (q.shade) g.setAttribute('shade', new THREE.BufferAttribute(q.shade, 1)); return q.type === 'points' ? new THREE.Points(g) : q.type === 'lines' ? new THREE.LineSegments(g) : new THREE.Mesh(g); };
+  const build = (id, gs) => { const mk = (q) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(q.pos, 3)); if (q.idx) g.setIndex(new THREE.BufferAttribute(q.idx, 1)); if (q.shade) g.setAttribute('shade', new THREE.BufferAttribute(q.shade, 1)); if (q.bid && q.idx) { g.userData.triB = q.bid; g.userData.fullIdx = q.idx.slice(); } return q.type === 'points' ? new THREE.Points(g) : q.type === 'lines' ? new THREE.LineSegments(g) : new THREE.Mesh(g); };
     if (gs.length === 1) { const o = mk(gs[0]); o.name = id; return o; } const grp = new THREE.Group(); grp.name = id; gs.forEach(q => grp.add(mk(q))); return grp; };
 
   async function saveProject() {
@@ -81,7 +81,7 @@ export function installProject(C) {
         meta: S.meta, lidarRef: S.lidarRef || null, ptsName: S.ptsName || null, roof: S.roof, veg: S.veg, roofMethod: S.roofMethod || null, detail: S.detail, hole: S.hole, terrain: S.terrain, shp: S.shp,
         sun: S.sun, shade: S.shade, tree: S.tree, treeShade: S.treeShade, site: S.site.map(p => titles.indexOf(p)).filter(i => i >= 0), envelope: env ? { visible: env.visible } : null,
         context: ctx, points: pts && pts.cls ? pts : null, proposals: props, views: S.views.map(v => ({ name: v.name, pos: v.pos.toArray(), tgt: v.tgt.toArray(), fov: v.fov, eye: !!v.eye })),
-        camera: { pos: camera.position.toArray(), tgt: controls.target.toArray(), fov: camera.fov }, ui, extras: C.X.snapshot(), lots: C.LOTS.snapshot(), source: withSrc ? S.pts : null };
+        camera: { pos: camera.position.toArray(), tgt: controls.target.toArray(), fov: camera.fov }, ui, extras: C.X.snapshot(), lots: C.LOTS.snapshot(), removedB: S.removedB || [], source: withSrc ? S.pts : null };
       const json = pack(state); files.unshift({ name: 'project.json', data: new TextEncoder().encode(JSON.stringify(json)) });
       const blob = await zipDeflate(files, (k, n) => (k % 8 === 1 ? busy(`Compressing the project… ${Math.round(100 * k / n)}%`) : null));
       const name = ($('expTitle').value.trim() || S.meta.name || 'project').replace(/[^\w\- ]+/g, '_').trim() + '.lazproj';
@@ -97,7 +97,7 @@ export function installProject(C) {
       if (raw.format > PROJECT_FORMAT) throw new Error(`it was saved by a newer version of SW Data Translator (${raw.version}). Update the app to open it`);
       const P = unpacker(files)(raw);
       // clear what is open
-      C.X.clearAll(); C.LOTS.clear(); S.layers.slice().forEach(C.removeLayer); S.site = []; S.views = [];
+      C.X.clearAll(); C.LOTS.clear(); C.selectBuilding(null); S.removedB = []; C.clearTrash?.(); S.layers.slice().forEach(C.removeLayer); S.site = []; S.views = [];
       // state the model is built on
       Object.assign(S.sun, P.sun || {}); Object.assign(S.shade, P.shade || {}); Object.assign(S.tree, P.tree || {}); S.treeShade = P.treeShade !== false;
       S.roof = P.roof || S.roof; S.veg = P.veg || S.veg; S.roofMethod = P.roofMethod || undefined; S.detail = P.detail || S.detail; S.hole = P.hole || null; S.terrain = P.terrain || null; S.acc = null;
@@ -118,7 +118,7 @@ export function installProject(C) {
       for (const c of P.context) { const L = S.layers.find(l => l.kind === 'context' && l.id === c.id); if (!L) continue; L.visible = c.visible; if (c.color && L.color) { L.color = c.color; L.object.traverse(o => { if (o.isMesh || o.isPoints || o.isLine) o.material.color.set(c.color); }); } }
       { const pl = S.layers.find(l => l.kind === 'points'); if (pl && P.points) pl.visible = !!P.points.visible; }
       S.layers.forEach(C.applyVis);
-      await C.X.restore(P.extras || {}); C.LOTS.restore(P.lots);
+      await C.X.restore(P.extras || {}); C.LOTS.restore(P.lots); S.blab = null; S.removedB = P.removedB || []; C.applyRemoved();
       S.views = (P.views || []).map(v => ({ name: v.name, pos: new THREE.Vector3().fromArray(v.pos), tgt: new THREE.Vector3().fromArray(v.tgt), fov: v.fov, eye: v.eye })); C.renderViews();
       if (P.camera) { camera.position.fromArray(P.camera.pos); controls.target.fromArray(P.camera.tgt); camera.fov = P.camera.fov; camera.updateProjectionMatrix(); controls.update(); }
       C.renderLayers(); C.updateSun(); dirty();

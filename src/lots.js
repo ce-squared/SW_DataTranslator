@@ -128,6 +128,11 @@ export function installLots(C) {
     for (let k = 0; k < ins.length; k++) { const a = ins[k], b = ins[(k + 1) % ins.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.05) continue; const m = Math.max(1, Math.ceil(L / 0.5)); let prev = null;
       for (let t = 0; t <= m; t++) { const x = a[0] + (b[0] - a[0]) * t / m, y = a[1] + (b[1] - a[1]) * t / m, [h, g] = hAt(x, y), cur = [x, y, h, g]; if (prev) { const q = wp.length / 3; wp.push(prev[0], prev[2], -prev[1], prev[0], prev[3] - 0.2, -prev[1], x, g - 0.2, -y, x, h, -y); wi.push(q, q + 1, q + 2, q, q + 2, q + 3); ol.push(prev[0], prev[2], -prev[1], x, h, -y); } prev = cur; }
       const [h0, g0] = hAt(a[0], a[1]); ol.push(a[0], g0, -a[1], a[0], h0, -a[1]); }
+    // recession planes start at the site boundary: line at the start height along each boundary they apply to, and the slope across the yard
+    if (tanA != null) for (const e of edges) { if (!rpOn[e.cls]) continue; const ux = (e.x1 - e.x0) / e.L, uy = (e.y1 - e.y0) / e.L; let nx = -uy, ny = ux; if (!pip(ring, (e.x0 + e.x1) / 2 + nx * 0.3, (e.y0 + e.y1) / 2 + ny * 0.3)) { nx = -nx; ny = -ny; }
+      const m = e.gs.length - 1, at = (t) => [e.x0 + (e.x1 - e.x0) * t / m, e.y0 + (e.y1 - e.y0) * t / m, e.gs[t] + rpH];
+      for (let t = 0; t < m; t++) { const a = at(t), b = at(t + 1); ol.push(a[0], a[2], -a[1], b[0], b[2], -b[1]); }
+      const d = sb[e.cls]; if (d > 0.3) for (let s = Math.min(1, e.L / 2); s < e.L - 0.3; s += 3) { const x = e.x0 + ux * s, y = e.y0 + uy * s, g0 = gAt(x, y), qx = x + nx * d, qy = y + ny * d; if (!pip(ring, qx, qy)) continue; const [h] = hAt(qx, qy); ol.push(x, g0 + rpH, -y, qx, h, -qy); } }
     // envelope height at any plan point inside the buildable area (lowest of the cell's corners: conservative); -Infinity outside it
     const envAt = (x, y) => { const [u, v] = Q(x, y), j = Math.floor((u - u0) / c), i = Math.floor((v - v0) / c); if (i < 0 || j < 0 || i >= GH || j >= GW || !B[i * GW + j]) return -Infinity; const a = i * VW + j; return Math.min(H[a], H[a + 1], H[a + VW], H[a + VW + 1]); };
     return { ...res, ok: true, env: { pos: ep, idx: ei, wpos: wp, widx: wi, outline: ol }, F, P, Q, envAt, buildable: nB * cell, grid: { u0, v0, c, GW, GH, B } };
@@ -221,6 +226,7 @@ export function installLots(C) {
       const shell = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: st('lotenv').color, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide })); shell.raycast = () => {}; shell.userData.envShell = true;
       const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(r.env.wpos, 3)); wg.setIndex(r.env.widx); const walls = new THREE.Mesh(wg, shell.material); walls.raycast = () => {}; walls.userData.envShell = true;
       const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(r.env.outline, 3)); const ed = new THREE.LineSegments(og, new THREE.LineBasicMaterial({ color: st('lotenv').color, transparent: true, opacity: 0.75 })); ed.raycast = () => {}; env.add(shell, walls, ed);
+      if (lot.noMass) { lot.result = { ...r, ok: false, off: true, why: 'building removed (restore it in the Select tool)' }; continue; }
       const m = massOf(lot, r); lot.result = { ...r, ...m, ok: !!m.ok, why: m.why }; if (m.ok) masses.add(massMesh(lot, m, col));
     }
     // each overlay is a layer of its own: show or hide, colour and opacity in the Layers list, kept between rebuilds
@@ -263,8 +269,11 @@ export function installLots(C) {
   ['mW', 'mD', 'mRot'].forEach(id => $(id).onchange = fromUI);
   $('mAuto').onclick = () => { const lot = S.massSel; if (!lot) return; lot.rect = null; redraw(); if (lot.rect) { placeProxy(lot); syncMassUI(); } };
   $('mDone').onclick = () => deselectMass();
+  function removeMass(lot) { if (!lot) return; if (S.massSel === lot) deselectMass(); lot.noMass = true; redraw(); listSel(); toast(`Building on ${lot.name} removed. Restore it from the Select tool.`, 5000); }
+  function restoreMass(lot) { lot.noMass = false; redraw(); listSel(); }
+  $('mDel').onclick = () => removeMass(S.massSel);
   S.onSelectProposal = () => deselectMass();
-  window.addEventListener('keydown', e => { if (!S.massSel || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return; const k = e.key.toLowerCase(); if (k === 'escape') deselectMass(); else if (k === 'g') setMassMode('translate'); else if (k === 'r') setMassMode('rotate'); else if (k === 's') setMassMode('scale'); });
+  window.addEventListener('keydown', e => { if (!S.massSel || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return; const k = e.key.toLowerCase(); if (k === 'delete' || k === 'backspace') { e.preventDefault(); removeMass(S.massSel); } else if (k === 'escape') deselectMass(); else if (k === 'g') setMassMode('translate'); else if (k === 'r') setMassMode('rotate'); else if (k === 's') setMassMode('scale'); });
 
   // ------------------------------------------------------------ line the lots up with LINZ: two clicks, a lot corner then the matching title corner
   let align = null, undo = null;
@@ -362,10 +371,16 @@ export function installLots(C) {
 
   // ------------------------------------------------------------ hooks: key, context rebuild, project files
   const prevCtx = S.onContext; S.onContext = () => { prevCtx?.(); if (S.lots.length) { S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); } };
-  const snapshot = () => ({ lots: S.lots.map(l => ({ name: l.name, layer: l.layer, ring: l.ring, type: l.type, edges: l.edges, edgesManual: l.edgesManual, rules: l.rules, rect: l.rect && !l.rect.auto ? l.rect : null, set: l.set, hidden: !!l.hidden })), style: Object.fromEntries(S.layers.filter(l => l.lot).map(L => [L.id, { color: L.color, visible: L.visible, opacity: L.opacity }])) });
+  const snapshot = () => ({ lots: S.lots.map(l => ({ name: l.name, layer: l.layer, ring: l.ring, type: l.type, edges: l.edges, edgesManual: l.edgesManual, rules: l.rules, rect: l.rect && !l.rect.auto ? l.rect : null, set: l.set, hidden: !!l.hidden, noMass: !!l.noMass })), style: Object.fromEntries(S.layers.filter(l => l.lot).map(L => [L.id, { color: L.color, visible: L.visible, opacity: L.opacity }])) });
   const clear = () => { deselectMass(); S.lots.length = 0; redraw(); };
   const restore = (P) => { S.lots.length = 0; S.lotStyle = { ...(P && P.style || {}) }; if (P && P.massColor) S.lotStyle.lotmass = { ...(S.lotStyle.lotmass || {}), color: P.massColor, visible: P.massVisible !== false }; if (!P || !P.lots) { redraw(); return; } for (const l of P.lots) S.lots.push({ set: 'Imported lots', ...l, rules: { ...RULE_DEFAULTS, ...l.rules } }); redraw(); };
   renderList();
-  S.onTool = (n) => { if (n !== 'select') return; const box = $('selList'); box.replaceChildren(); for (const l of S.lots.filter(q => q.result?.ok)) { const b = el('button', { textContent: `Building on ${l.name}` }); b.onclick = () => selectMass(l); box.append(b); } for (const L of S.layers.filter(q => q.kind === 'proposal' && !q.lot)) { const b = el('button', { textContent: L.name }); b.onclick = () => C.select(L); box.append(b); } if (!box.children.length) box.append(el('p', { className: 'hint', textContent: 'Nothing to select yet: import lots or add a building model.' })); };
-  return { importDxf, redraw, snapshot, clear, restore, buildLot, openDlg, selectMass, deselectMass };
+  function listSel() { const box = $('selList'); if (!box) return; box.replaceChildren();
+    for (const l of S.lots.filter(q => q.result?.ok)) { const b = el('button', { textContent: `Building on ${l.name}` }); b.onclick = () => selectMass(l); box.append(b); }
+    for (const L of S.layers.filter(q => q.kind === 'proposal' && !q.lot)) { const b = el('button', { textContent: L.name + (L.visible ? '' : ' (hidden)'), title: L.visible ? 'Select' : 'Show and select' }); b.onclick = () => { if (!L.visible) C.showLayer(L); C.select(L); }; box.append(b); }
+    if (!box.children.length) box.append(el('p', { className: 'hint', textContent: 'Nothing to select yet: import lots or add a building model.' }));
+    const off = S.lots.filter(q => q.noMass && !q.hidden && q.type !== 'road' && q.type !== 'parent'); $('lotOffBox').hidden = !off.length; const ob = $('lotOff'); ob.replaceChildren();
+    for (const l of off) { const b = el('button', { textContent: 'Restore', style: 'flex:none' }); b.onclick = () => restoreMass(l); ob.append(el('div', { className: 'layer' }, el('span', { className: 'lname', textContent: `Building on ${l.name}` }), b)); } }
+  S.onTool = (n) => { if (n === 'select') listSel(); };
+  return { importDxf, redraw, snapshot, clear, restore, buildLot, openDlg, selectMass, deselectMass, listSel };
 }

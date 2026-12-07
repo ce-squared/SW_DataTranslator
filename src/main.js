@@ -119,6 +119,45 @@ function drawScene() {
 (function loop() { requestAnimationFrame(loop); controls.update(); if (needs) { needs = false; drawScene(); updateNorthArrow(); } })();
 
 // Opacity for any layer, kept by layer id so a rebuilt model keeps it. Envelopes take the value as their own opacity.
+// ------------------------------------------------------------------ existing buildings: pick, delete, restore
+// Every roof, wall and verandah triangle is tagged with the building it belongs to (from the building map the model was
+// built from). Deleting a building drops its triangles from the drawing and from the shadows; nothing is rebuilt.
+const BLD_LAYERS = ['roofs', 'walls', 'verandah'];
+function bAt(x, y, rad) { const B = S.blab; if (!B) return 0; const j0 = Math.floor(x / B.cell), i0 = Math.floor(y / B.cell);
+  for (let r = 0; r <= rad; r++) for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) { if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue; const i = i0 + di, j = j0 + dj; if (i < 0 || j < 0 || i >= B.H || j >= B.W) continue; const v = B.lab[i * B.W + j]; if (v) return v; } return 0; }
+function tagBuildings(nodes) {
+  for (const n of nodes) { if (!BLD_LAYERS.includes(n.name)) continue; const g = n.geometry, P = g.attributes.position.array, I = g.index.array, nt = I.length / 3, tb = new Int32Array(nt), rad = n.name === 'verandah' ? 16 : n.name === 'walls' ? 2 : 1;
+    for (let t = 0; t < nt; t++) { let x = 0, y = 0; for (let e = 0; e < 3; e++) { const v = I[t * 3 + e]; x += P[v * 3]; y -= P[v * 3 + 2]; } tb[t] = bAt(x / 3, y / 3, rad); }
+    g.userData.triB = tb; g.userData.fullIdx = I.slice(); }
+  // carry deletions over to the new model by position
+  if (S.removedB && S.removedB.length) for (const r of S.removedB) r.id = bAt(r.pt[0], r.pt[1], 2);
+  applyRemoved(nodes);
+}
+function bldMeshes(nodes) { const out = []; for (const n of nodes || S.layers.filter(l => l.kind === 'context').map(l => l.object)) n.traverse(o => { if (o.isMesh && o.geometry.userData.triB) out.push(o); }); return out; }
+function applyRemoved(nodes) {
+  const gone = new Set((S.removedB || []).map(r => r.id).filter(Boolean));
+  for (const m of bldMeshes(nodes)) { const g = m.geometry, full = g.userData.fullIdx, tb = g.userData.triB, keep = [], map = [];
+    for (let t = 0; t < tb.length; t++) if (!gone.has(tb[t])) { keep.push(full[t * 3], full[t * 3 + 1], full[t * 3 + 2]); map.push(t); }
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1)); g.userData.curTri = Int32Array.from(map); if (g.boundsTree) g.computeBoundsTree(); }
+  dirty(); renderRemoved();
+}
+let bSel = null, bHi = null;
+function selectBuilding(id) {
+  if (bHi) { bHi.removeFromParent(); bHi.geometry.dispose(); bHi = null; } bSel = id || null; $('bldEdit').hidden = !bSel; if (!bSel) { dirty(); return; }
+  select(null); S.onSelectProposal?.(); const pos = []; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const m of bldMeshes()) { const g = m.geometry, P = g.attributes.position.array, I = g.userData.fullIdx, tb = g.userData.triB; for (let t = 0; t < tb.length; t++) if (tb[t] === bSel) for (let e = 0; e < 3; e++) { const v = I[t * 3 + e]; pos.push(P[v * 3], P[v * 3 + 1] + 0.03, P[v * 3 + 2]); x0 = Math.min(x0, P[v * 3]); x1 = Math.max(x1, P[v * 3]); y0 = Math.min(y0, -P[v * 3 + 2]); y1 = Math.max(y1, -P[v * 3 + 2]); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  bHi = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#e0663a', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); bHi.raycast = () => {}; bHi.renderOrder = 6; world.add(bHi);
+  let cells = 0; const B = S.blab; if (B) for (let k = 0; k < B.lab.length; k++) if (B.lab[k] === bSel) cells++;
+  $('bldInfo').textContent = `Existing building, about ${Math.round(cells * (B ? B.cell * B.cell : 0.25))} m² footprint, ${Math.round(x1 - x0)} × ${Math.round(y1 - y0)} m.`; S.bldSel = { id: bSel, pt: [(x0 + x1) / 2, (y0 + y1) / 2] }; dirty();
+}
+function deleteBuilding() {
+  if (!bSel) return; S.removedB = S.removedB || []; const B = S.blab; let pt = S.bldSel.pt;
+  if (B) { for (let k = 0; k < B.lab.length; k++) if (B.lab[k] === bSel) { const i = (k / B.W) | 0, j = k - i * B.W; pt = [(j + 0.5) * B.cell, (i + 0.5) * B.cell]; break; } }      // a point inside it, for finding it again after a rebuild
+  S.removedB.push({ id: bSel, pt, label: `Building ${S.removedB.length + 1}`, area: +($('bldInfo').textContent.match(/about (\d+)/)?.[1] || 0) }); selectBuilding(null); applyRemoved(); toast('Building deleted. Restore it from the list in the Select tool.', 5000);
+}
+function renderRemoved() { const box = $('bldRemoved'); if (!box) return; box.replaceChildren(); const R = S.removedB || []; $('bldRemovedBox').hidden = !R.length; $('bldRemovedN').textContent = R.length;
+  R.forEach((r, k) => { const b = el('button', { textContent: 'Restore', style: 'flex:none' }); b.onclick = () => { R.splice(k, 1); applyRemoved(); }; box.append(el('div', { className: 'layer' }, el('span', { className: 'lname', textContent: `${r.label}${r.area ? `, ${r.area} m²` : ''}${r.id ? '' : ' (not found in this model)'}` }), b)); }); }
 function applyStyle(L) {
   const op = L.opacity ?? 1; S.layerOp = S.layerOp || {}; S.layerOp[L.id] = op;
   L.object.traverse(o => { const m = o.material; if (!m) return; for (const x of Array.isArray(m) ? m : [m]) { const u = x.userData; if (u.op0 == null) { u.op0 = x.opacity; u.tr0 = x.transparent; u.dw0 = x.depthWrite; }
@@ -239,6 +278,7 @@ async function rebuild(first) {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setIndex(new THREE.BufferAttribute(m.idx, 1));
       const mesh = new THREE.Mesh(g); mesh.name = k; return mesh;
     });
+    if (out.buildings) { S.blab = out.buildings; tagBuildings(nodes); }
     if (out.treePoints.shade.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out.treePoints.pos, 3)); g.setAttribute('shade', new THREE.BufferAttribute(out.treePoints.shade, 1)); const p = new THREE.Points(g); p.name = 'treepts'; nodes.splice(3, 0, p); }
     if (out.titleLines && out.titleLines.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out.titleLines, 3)); const l = new THREE.LineSegments(g); l.name = 'titles'; nodes.push(l); }
     if (S.hole && S.terrain) { await busy('Building the wider area…'); const co = buildCoarse(S.terrain, S.hole); meta.report.wider_area_buildings_m2 = co.building_m2; meta.full_extent_m = [S.terrain.W * S.terrain.cell, S.terrain.H * S.terrain.cell];
@@ -591,6 +631,7 @@ canvas.addEventListener('pointerup', e => {
   if (S.pickHook && S.pickHook(e)) return;
   const props = S.layers.filter(l => l.kind === 'proposal' && l.visible && !l.lot);
   const h = pick(e, props.map(l => l.object));
+  if (!h && S.tool === 'select') { const bm = bldMeshes().filter(m => { let v = true; m.traverseAncestors(a => { if (!a.visible) v = false; }); return v && m.visible; }), hb = pick(e, bm); if (hb && hb.object.geometry.userData.triB) { const g = hb.object.geometry, t = g.userData.curTri ? g.userData.curTri[hb.faceIndex] : hb.faceIndex, id = g.userData.triB[t]; if (id) { selectBuilding(id); return; } } selectBuilding(null); }
   if (h) { const L = props.find(l => { let o = h.object; while (o) { if (o === l.object) return true; o = o.parent; } return false; }); if (L && L !== S.selected) select(L); }
 });
 let lastMove = 0;
@@ -603,7 +644,18 @@ window.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if (e.key === 'g' || e.key === 'w') setMode('translate'); if (e.key === 'r' || e.key === 'e') setMode('rotate'); if (e.key === 's') setMode('scale');
   if (e.key === 'Escape') { select(null); S.pickEye = false; endSitePick(); canvas.style.cursor = ''; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && S.selected && !S.selected.lot) { e.preventDefault(); deleteProp(S.selected); }
 });
+// proposed building models: hide, or delete to a list that can be restored this session (a saved project leaves deleted ones out)
+S.trashP = [];
+function showLayer(L) { L.visible = true; applyVis(L); renderLayers(); dirty(); }
+function hideProp(L) { select(null); L.visible = false; applyVis(L); renderLayers(); S.onTool?.('select'); toast(`${L.name} hidden. Tick it in Layers, or pick it in the Select tool, to show it again.`, 5000); }
+function deleteProp(L) { select(null); L.object.removeFromParent(); S.layers.splice(S.layers.indexOf(L), 1); S.trashP.push(L); renderLayers(); renderTrash(); S.onTool?.('select'); dirty(); toast(`${L.name} deleted. Restore it from the Select tool.`, 5000); }
+function restoreProp(L) { S.trashP.splice(S.trashP.indexOf(L), 1); world.add(L.object); S.layers.push(L); renderLayers(); renderTrash(); S.onTool?.('select'); dirty(); }
+function clearTrash() { for (const L of S.trashP) L.object.traverse?.(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); S.trashP = []; renderTrash(); }
+function renderTrash() { const box = $('propTrash'); if (!box) return; box.replaceChildren(); $('propTrashBox').hidden = !S.trashP.length;
+  for (const L of S.trashP) { const b = el('button', { textContent: 'Restore', style: 'flex:none' }); b.onclick = () => restoreProp(L); box.append(el('div', { className: 'layer' }, el('span', { className: 'lname', textContent: L.name }), b)); } }
+$('pHide').onclick = () => S.selected && hideProp(S.selected); $('pDel').onclick = () => S.selected && deleteProp(S.selected);
 
 // ------------------------------------------------------------------ export
 async function exportPNG() {
@@ -1030,11 +1082,13 @@ function renderInfo() {
   const ctx = S.layers.filter(l => l.kind === 'context').length, o2 = S.shp.outlines?.length, t2 = S.shp.titles?.length;
   rows('infoHealth', [['Model', ctx ? `${ctx} layers built` : 'not built', ctx ? 'ok' : 'warn'], ['Model rules', S.pts ? 'can be changed' : S.lidarRef ? 'locked: LiDAR can be fetched again' : 'locked: saved without LiDAR', S.pts ? 'ok' : 'warn'], ['Outlines', o2 ? `${n(o2)} building outlines` : 'none: buildings from LiDAR alone', o2 ? 'ok' : 'warn'],
     ['Titles', t2 ? `${n(t2)} property titles` : 'none: verandah, envelope and lot checks limited', t2 ? 'ok' : 'warn'], ['OpenStreetMap', S.shp.osm?.length ? `${n(S.shp.osm.length)} buildings` : 'not loaded', S.shp.osm?.length ? 'ok' : ''], ['Terrain grid', S.terrain ? 'yes: flood tools available' : 'none: indicative flood tools unavailable', S.terrain ? 'ok' : 'warn'],
-    ['Shadows', S.sun.on ? (S.shade.on ? 'on, coloured by source' : 'on') : 'off', '']]);
+    ['Shadows', S.sun.on ? (S.shade.on ? 'on, coloured by source' : 'on') : 'off', ''], (S.removedB || []).length ? ['Deleted', `${S.removedB.length} existing building${S.removedB.length === 1 ? '' : 's'} (Select tool to restore)`, 'warn'] : null]);
 }
 setInterval(renderInfo, 900);
-const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab, gizmo, select, pick, solids, applyStyle });
+const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab, gizmo, select, pick, solids, applyStyle, showLayer });
 $('zoomAll').onclick = frameAll; window.addEventListener('keydown', e => { if (e.key === 'Home' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); frameAll(); } });
 showTool(null);
-const PRJ = installProject({ LOTS, S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
-window.__app = { X, PRJ, LOTS, showTool, renderInfo, renderLayers, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
+const PRJ = installProject({ LOTS, clearTrash, applyRemoved: () => applyRemoved(), selectBuilding: (id) => selectBuilding(id), S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
+$('bldDel').onclick = deleteBuilding; $('bldDone').onclick = () => selectBuilding(null); $('bldRestoreAll').onclick = () => { S.removedB = []; applyRemoved(); };
+window.addEventListener('keydown', e => { if (!bSel || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return; if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteBuilding(); } else if (e.key === 'Escape') selectBuilding(null); });
+window.__app = { X, PRJ, LOTS, deleteProp, hideProp, restoreProp, showTool, renderInfo, renderLayers, selectBuilding, deleteBuilding, applyRemoved, tagBuildings, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
