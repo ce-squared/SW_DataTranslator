@@ -67,7 +67,9 @@ const num = (v) => { const t = String(v ?? '').trim(); if (t === '') return null
 
 export function installLots(C) {
   const { S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey } = C;
-  S.lots = []; const G = { lines: null, env: null }; let dlgLot = null, dlgEdges = null;
+  S.lots = []; S.lotStyle = {}; const G = { env: null, masses: null };
+  const STYLE0 = { lotbnd: { color: '#20242a', visible: true, opacity: 1 }, lotsb: { color: '#c0392b', visible: true, opacity: 1 }, lotenv: { color: '#6d8fb3', visible: true, opacity: 0.15 }, lotmass: { color: '#d98a2b', visible: true, opacity: 1 } };
+  const st = (id) => ({ ...STYLE0[id], ...(S.lotStyle[id] || {}) }); let dlgLot = null, dlgEdges = null;
   const KEY = 'lazviewer.lotRulePresets', presets = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
   const local = (lot) => lot.ring.map(p => [p[0] - S.origin[0], p[1] - S.origin[1]]);
   const gAt = (x, y) => groundAt(x, -y) ?? 0;
@@ -79,8 +81,8 @@ export function installLots(C) {
     const inPoly = (p, x, y) => p.rings.some(g => { let c = false; for (let i = 0, j = g.length / 2 - 1; i < g.length / 2; j = i++) { const ax = g[2 * i], ay = g[2 * i + 1], bx = g[2 * j], by = g[2 * j + 1]; if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) c = !c; } return c; });
     let fx = 0, fy = 0, any = false;
     for (let i = 0; i < n; i++) { const a = r[i], b = r[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = sign * (b[1] - a[1]) / L, ny = -sign * (b[0] - a[0]) / L, ox = (a[0] + b[0]) / 2 + nx * 1.5, oy = (a[1] + b[1]) / 2 + ny * 1.5; nrm.push([nx, ny, L]);
-      const other = S.lots.find(q => q !== lot && pip(q.ring, ox, oy)); let front = false;
-      if (other) front = other.type === 'road'; else if (titles && titles.length) { const t = titles.find(p => inPoly(p, ox, oy)); front = !t || /road|street|railway/i.test(t.attrs?.parcel_intent || ''); }
+      const road = S.lots.find(q => q !== lot && q.type === 'road' && !q.hidden && pip(q.ring, ox, oy)); let front = false;
+      if (road) front = true; else if (titles && titles.length) { const t = titles.find(p => inPoly(p, ox, oy)); front = !t || /road|street|railway/i.test(t.attrs?.parcel_intent || ''); }
       if (front) { out[i] = 'front'; fx += nx * L; fy += ny * L; any = true; } }
     if (any) { const fl = Math.hypot(fx, fy) || 1; for (let i = 0; i < n; i++) if (out[i] !== 'front' && (nrm[i][0] * fx + nrm[i][1] * fy) / fl < -0.7) out[i] = 'rear'; }
     return out;
@@ -101,6 +103,7 @@ export function installLots(C) {
     const R = lot.rules, maxH = num(R.maxH), rpH = num(R.rpH), rpA = num(R.rpA), sb = { front: num(R.sbFront) || 0, side: num(R.sbSide) || 0, rear: num(R.sbRear) || 0 }, rpOn = { front: !!R.rpFront, side: !!R.rpSide, rear: !!R.rpRear };
     const ring = local(lot), n = ring.length, cls = edgesOf(lot), lotArea = Math.abs(ringArea(ring)), res = { lotArea, ok: false };
     if (lot.type === 'road') return { ...res, road: true };
+    if (lot.type === 'parent') return { ...res, parent: true };
     if (!(maxH > 0)) return { ...res, why: 'no height limit entered' };
     const tanA = rpH != null && rpA != null ? Math.tan(rpA * Math.PI / 180) : null, F = frameOf(ring, cls), P = (u, v) => [F.o[0] + u * F.U[0] + v * F.V[0], F.o[1] + u * F.U[1] + v * F.V[1]], Q = (x, y) => [(x - F.o[0]) * F.U[0] + (y - F.o[1]) * F.U[1], (x - F.o[0]) * F.V[0] + (y - F.o[1]) * F.V[1]];
     const edges = []; for (let i = 0; i < n; i++) { const a = ring[i], b = ring[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.02) continue; const m = Math.max(1, Math.ceil(L)), gs = []; for (let t = 0; t <= m; t++) gs.push(gAt(a[0] + (b[0] - a[0]) * t / m, a[1] + (b[1] - a[1]) * t / m)); edges.push({ x0: a[0], y0: a[1], x1: b[0], y1: b[1], L, cls: cls[i], gs }); }
@@ -205,33 +208,35 @@ export function installLots(C) {
     if (lot.rect && !lot.rect.auto) { const seg = []; for (let i = 0; i < 4; i++) drapeSeg(m.outline[i], m.outline[(i + 1) % 4], seg, 0.25); const l = fat(seg, m.trimmed ? '#c0392b' : '#d98a2b', 0.12); grp.add(l); }
     return grp; };
   function redraw() {
-    for (const k of ['lines', 'env']) if (G[k]) { G[k].removeFromParent(); G[k].traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); G[k] = null; }
-    { const old = S.layers.find(l => l.lot); if (old) { S.lotMassColor = old.color; S.lotMassVisible = old.visible; } }
+    for (const L of S.layers.filter(l => l.lot)) S.lotStyle[L.id] = { color: L.color, visible: L.visible, opacity: L.opacity };
     S.layers.filter(l => l.lot).forEach(removeLayer);
     if (!S.lots.length || !S.meta) { deselectMass(); renderList(); renderKey(); dirty(); return; }
-    const lines = new THREE.Group(), env = new THREE.Group(), bSeg = [], sSeg = [], col = S.lotMassColor || '#d98a2b', masses = new THREE.Group(); masses.name = 'Complying mass';
-    for (const lot of S.lots) {
+    const env = new THREE.Group(), bSeg = [], sSeg = [], col = st('lotmass').color, masses = new THREE.Group(); masses.name = 'Complying mass';
+    for (const lot of S.lots) { if (lot.hidden) { lot.result = null; continue; }
       const ring = local(lot), n = ring.length; for (let i = 0; i < n; i++) drapeSeg(ring[i], ring[(i + 1) % n], bSeg, 0.2);
       const r = lot._r = buildLot(lot); lot.result = r; if (!r.ok) continue;
       const cls = edgesOf(lot), R = lot.rules, offs = cls.map(cn => num(R[{ front: 'sbFront', side: 'sbSide', rear: 'sbRear' }[cn]]) || 0);
       if (offs.some(o => o > 0)) { const ins = insetRing(ring, offs); for (let i = 0; i < ins.length; i++) { const a = ins[i], b = ins[(i + 1) % ins.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.05) continue; for (let t = 0; t < L; t += 1.7) { const t1 = Math.min(L, t + 1.0); drapeSeg([a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L], [a[0] + (b[0] - a[0]) * t1 / L, a[1] + (b[1] - a[1]) * t1 / L], sSeg, 0.22); } } }
       const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.Float32BufferAttribute(r.env.pos, 3)); eg.setIndex(r.env.idx); eg.computeVertexNormals();
-      const shell = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: '#6d8fb3', transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide })); shell.raycast = () => {};
-      const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(r.env.wpos, 3)); wg.setIndex(r.env.widx); const walls = new THREE.Mesh(wg, shell.material); walls.raycast = () => {};
-      const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(r.env.outline, 3)); const ed = new THREE.LineSegments(og, new THREE.LineBasicMaterial({ color: '#4d6f93', transparent: true, opacity: 0.75 })); ed.raycast = () => {}; env.add(shell, walls, ed);
+      const shell = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: st('lotenv').color, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide })); shell.raycast = () => {}; shell.userData.envShell = true;
+      const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(r.env.wpos, 3)); wg.setIndex(r.env.widx); const walls = new THREE.Mesh(wg, shell.material); walls.raycast = () => {}; walls.userData.envShell = true;
+      const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(r.env.outline, 3)); const ed = new THREE.LineSegments(og, new THREE.LineBasicMaterial({ color: st('lotenv').color, transparent: true, opacity: 0.75 })); ed.raycast = () => {}; env.add(shell, walls, ed);
       const m = massOf(lot, r); lot.result = { ...r, ...m, ok: !!m.ok, why: m.why }; if (m.ok) masses.add(massMesh(lot, m, col));
     }
-    if (bSeg.length) lines.add(fat(bSeg, '#20242a', 0.22)); if (sSeg.length) { const l = fat(sSeg, '#c0392b', 0.16); l.userData.setback = true; lines.add(l); }
-    lines.children.forEach(l => { l.visible = l.userData.setback ? $('lotShowS').checked : $('lotShowB').checked; }); env.visible = $('lotShowE').checked;
-    world.add(lines, env); G.lines = lines; G.env = env;
-    if (masses.children.length) { world.add(masses); S.layers.push({ id: 'lotmass', name: 'Complying mass (lots)', kind: 'proposal', lot: true, object: masses, inner: masses, raw: masses, color: col, visible: S.lotMassVisible !== false, note: 'rules as entered', up: 'y', unit: 1 }); masses.visible = S.lotMassVisible !== false; G.masses = masses; } else G.masses = null;
+    // each overlay is a layer of its own: show or hide, colour and opacity in the Layers list, kept between rebuilds
+    const add = (id, name, obj, keyLabel, keyLine) => { if (!obj) return; const y = st(id); obj.visible = y.visible; world.add(obj); const L = { id, name, kind: 'lotov', lot: true, object: obj, color: y.color, visible: y.visible, opacity: y.opacity, keyLabel, keyLine, note: 'as entered' }; if (id === 'lotmass') { L.kind = 'proposal'; L.inner = obj; L.raw = obj; L.up = 'y'; L.unit = 1; L.note = 'rules as entered'; } S.layers.push(L); C.applyStyle?.(L); return L; };
+    if (bSeg.length) add('lotbnd', 'Proposed lot boundaries', fat(bSeg, st('lotbnd').color, 0.22), 'Proposed lot boundary', true);
+    if (sSeg.length) add('lotsb', 'Setback lines', fat(sSeg, st('lotsb').color, 0.16), 'Setback line (as entered)', true);
+    if (env.children.length) add('lotenv', 'Permitted envelopes', env, 'Permitted envelope: height, recession planes, setbacks (as entered)');
+    G.env = env; G.masses = masses.children.length ? masses : null;
+    if (G.masses) add('lotmass', 'Complying mass (lots)', masses);
     if (S.massSel && !S.lots.includes(S.massSel)) deselectMass(); else if (S.massSel) { placeProxy(S.massSel); syncMassUI(); recolour(); }
     renderLayers(); renderList(); renderKey(); dirty();
   }
   // Rebuild one lot's building only (while dragging): the envelope is kept from the last full rebuild.
   function updateMass(lot) {
     const r = lot._r; if (!r || !r.ok || !G.masses) return; const old = G.masses.children.find(g => g.userData.lot === lot); if (old) { old.removeFromParent(); old.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); }
-    const m = massOf(lot, r); lot.result = { ...r, ...m, ok: !!m.ok, why: m.why }; if (m.ok) G.masses.add(massMesh(lot, m, S.layers.find(l => l.lot)?.color || '#d98a2b'));
+    const m = massOf(lot, r); lot.result = { ...r, ...m, ok: !!m.ok, why: m.why }; if (m.ok) G.masses.add(massMesh(lot, m, S.layers.find(l => l.id === 'lotmass')?.color || st('lotmass').color));
     renderList(); syncMassUI(); dirty();
   }
 
@@ -243,7 +248,7 @@ export function installLots(C) {
     if (!lot || !lot.rect) return; C.select(null); S.massSel = lot; if (lot.rect.auto) lot.rect = { ...lot.rect }; placeProxy(lot); C.gizmo.attach(proxy); setMassMode(massMode);
     $('massEdit').hidden = false; $('massName').textContent = lot.name; syncMassUI(); recolour(); }
   function deselectMass() { if (!S.massSel) return; S.massSel = null; C.gizmo.detach(); $('massEdit').hidden = true; C.gizmo.setSpace('world'); recolour(); dirty(); }
-  const recolour = () => { if (!G.masses) return; const col = S.layers.find(l => l.lot)?.color || '#d98a2b'; G.masses.children.forEach(g => g.children[0]?.material?.color?.set(g.userData.lot === S.massSel ? '#e0663a' : col)); dirty(); };
+  const recolour = () => { if (!G.masses) return; const col = S.layers.find(l => l.id === 'lotmass')?.color || st('lotmass').color; G.masses.children.forEach(g => g.children[0]?.material?.color?.set(g.userData.lot === S.massSel ? '#e0663a' : col)); dirty(); };
   function syncMassUI() { const lot = S.massSel; if (!lot || !lot.rect) return; const R = lot.rect, r = lot.result || {};
     $('mW').value = R.w.toFixed(1); $('mD').value = R.d.toFixed(1); $('mRot').value = ((((90 - R.ang * 180 / Math.PI) % 360) + 360) % 360).toFixed(1);
     $('massInfo').textContent = !r.ok ? (r.why || 'Not built.') : `${r.typology}: ${fmt(r.footprint)} m² footprint, ${r.storeys} storey${r.storeys === 1 ? '' : 's'}, ${fmt(r.gfa)} m² GFA${r.units > 1 ? `, ${r.units} units` : ''}.${r.trimmed ? ' Trimmed where it crosses a setback or the envelope (red outline).' : ''}${r.overCov ? ' Over the coverage entered.' : ''}${R.auto ? ' Placed automatically.' : ' Placed by hand.'}`; }
@@ -280,15 +285,23 @@ export function installLots(C) {
   // ------------------------------------------------------------ list and figures
   const fmt = (v, d = 0) => v == null ? '–' : v.toLocaleString('en-NZ', { maximumFractionDigits: d, minimumFractionDigits: d });
   function renderList() {
-    const box = $('lotList'); box.replaceChildren(); $('lotNone').hidden = !!S.lots.length; $('lotTools').hidden = !S.lots.length;
-    S.lots.forEach((lot) => { const nm = el('input', { type: 'text', value: lot.name, style: 'flex:1;min-width:0;border:none;background:none;padding:0' }); nm.onchange = () => { lot.name = nm.value; renderList(); };
-      const ty = el('select', { style: 'flex:none;width:92px', title: 'A road or access lot gets no building, and lots beside it treat that boundary as their front' }, el('option', { value: 'lot', textContent: 'Building' }), el('option', { value: 'road', textContent: 'Road / access' })); ty.value = lot.type; ty.onchange = () => { lot.type = ty.value; S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); };
-      const ed = el('button', { textContent: 'Rules', style: 'flex:none' }); ed.onclick = () => openDlg(lot);
-      const x = el('button', { className: 'x', textContent: '×' }); x.onclick = () => { S.lots.splice(S.lots.indexOf(lot), 1); S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); };
-      box.append(el('div', { className: 'layer' }, nm, ty, ed, x)); });
+    const box = $('lotList'); box.replaceChildren(); $('lotNone').hidden = !!S.lots.length; $('lotTools').hidden = !S.lots.length; S.lotShut = S.lotShut || {};
+    const sets = [...new Set(S.lots.map(l => l.set || 'Imported lots'))];
+    for (const name of sets) { const mine = S.lots.filter(l => (l.set || 'Imported lots') === name), shown = mine.some(l => !l.hidden);
+      const v = el('input', { type: 'checkbox', checked: shown, title: 'Show or hide this set' }); v.onchange = () => { mine.forEach(l => { l.hidden = !v.checked; }); if (S.massSel && S.massSel.hidden) deselectMass(); S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); };
+      const nm = el('span', { className: 'lname', textContent: name, style: 'font-weight:600;cursor:pointer', title: 'Fold or unfold' }); nm.onclick = () => { S.lotShut[name] = !S.lotShut[name]; renderList(); };
+      const ru = el('button', { textContent: 'Rules', title: 'Rules and massing for every lot in this set', style: 'flex:none' }); ru.onclick = () => openDlg(null, name);
+      const x = el('button', { className: 'x', textContent: '×', title: 'Remove this set' }); x.onclick = () => { for (const l of mine) S.lots.splice(S.lots.indexOf(l), 1); if (S.massSel && !S.lots.includes(S.massSel)) deselectMass(); S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); };
+      box.append(el('div', { className: 'layer' }, v, nm, el('span', { className: 'note', textContent: `${mine.filter(l => l.type === 'lot').length} lots` }), ru, x));
+      if (S.lotShut[name]) continue;
+      for (const lot of mine) { const n2 = el('input', { type: 'text', value: lot.name, style: 'flex:1;min-width:0;border:none;background:none;padding:0 0 0 18px' }); n2.onchange = () => { lot.name = n2.value; renderList(); };
+        const ty = el('select', { style: 'flex:none;width:96px', title: 'Building: gets an envelope and a building. Road or access: lots beside it treat that boundary as their front. Parent site: the whole site around the lots, not built on.' }, el('option', { value: 'lot', textContent: 'Building' }), el('option', { value: 'road', textContent: 'Road / access' }), el('option', { value: 'parent', textContent: 'Parent site' })); ty.value = lot.type; ty.onchange = () => { lot.type = ty.value; S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); };
+        const ed = el('button', { textContent: 'Rules', style: 'flex:none' }); ed.onclick = () => openDlg(lot); ed.disabled = lot.type !== 'lot';
+        const x2 = el('button', { className: 'x', textContent: '×' }); x2.onclick = () => { S.lots.splice(S.lots.indexOf(lot), 1); if (S.massSel === lot) deselectMass(); S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); };
+        box.append(el('div', { className: 'layer' }, n2, ty, ed, x2)); } }
     const t = $('lotStats'); t.replaceChildren(); const rows = S.lots.filter(l => l.result);
     if (rows.length) { const th = el('tr', {}, ...['Lot', 'Area', 'Footprint', 'Cover', 'GFA', 'FAR', 'Floors', 'Height'].map(h => el('th', { textContent: h }))); t.append(th);
-      for (const l of rows) { const r = l.result; t.append(el('tr', {}, ...(r.road ? [l.name, fmt(r.lotArea), 'road / access', '', '', '', '', ''] : !r.ok ? [l.name, fmt(r.lotArea), r.why || 'not built', '', '', '', '', ''] : [l.name, fmt(r.lotArea), fmt(r.footprint), fmt(r.coverage, 1) + '%' + (r.overCov ? ' !' : ''), fmt(r.gfa), fmt(r.far, 2), String(r.storeys), fmt(r.height, 1) + ' m']).map((v, i) => el('td', { textContent: v, style: i ? 'text-align:right' : '' })))); }
+      for (const l of rows) { const r = l.result; t.append(el('tr', {}, ...(r.road || r.parent ? [l.name, fmt(r.lotArea), r.road ? 'road / access' : 'parent site', '', '', '', '', ''] : !r.ok ? [l.name, fmt(r.lotArea), r.why || 'not built', '', '', '', '', ''] : [l.name, fmt(r.lotArea), fmt(r.footprint), fmt(r.coverage, 1) + '%' + (r.overCov ? ' !' : ''), fmt(r.gfa), fmt(r.far, 2), String(r.storeys), fmt(r.height, 1) + ' m']).map((v, i) => el('td', { textContent: v, style: i ? 'text-align:right' : '' })))); }
       const ok = rows.filter(l => l.result.ok); if (ok.length > 1) t.append(el('tr', {}, ...['Total', fmt(ok.reduce((a, l) => a + l.result.lotArea, 0)), fmt(ok.reduce((a, l) => a + l.result.footprint, 0)), '', fmt(ok.reduce((a, l) => a + l.result.gfa, 0)), '', '', ''].map((v, i) => el('td', { textContent: v, style: 'font-weight:600' + (i ? ';text-align:right' : '') })))); }
   }
 
@@ -303,23 +316,22 @@ export function installLots(C) {
       if (!crs) throw new Error(`the drawing is centred on ${Math.round(cx).toLocaleString('en-NZ')} E, ${Math.round(cy).toLocaleString('en-NZ')} N, which is neither NZTM2000 nor Mount Eden 2000. It may be on a drawing origin: export it in survey coordinates`);
       const conv = (p) => { const E = p[0] * sc, N = p[1] * sc; if (crs === 'nztm') return [E, N]; const g = tmToLatLon(E, N, MOUNT_EDEN); return C.latLonToNztm(g.lat, g.lon); };
       const ext = S.meta.extent_m, inScene = (p) => p[0] > S.origin[0] - 50 && p[1] > S.origin[1] - 50 && p[0] < S.origin[0] + ext[0] + 50 && p[1] < S.origin[1] + ext[1] + 50;
-      let added = 0, outside = 0, tiny = 0; const labels = d.labels.map(l => ({ p: conv([l.x, l.y]), text: l.text })), rules = S.lots[0] ? { ...S.lots[0].rules } : { ...RULE_DEFAULTS, ...(S.lotRules || {}) };
+      const layers = [...new Set(d.rings.map(r => r.layer))], base = file.name.replace(/\.dxf$/i, ''), setOf = (lay) => layers.length > 1 ? `${base} · ${lay}` : base, fresh = []; let added = 0, outside = 0, tiny = 0; const labels = d.labels.map(l => ({ p: conv([l.x, l.y]), text: l.text })), rules = S.lots[0] ? { ...S.lots[0].rules } : { ...RULE_DEFAULTS, ...(S.lotRules || {}) };
       for (const r of d.rings) { const ring = r.pts.map(conv).filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 0.005); if (ring.length > 3 && Math.hypot(ring[0][0] - ring[ring.length - 1][0], ring[0][1] - ring[ring.length - 1][1]) < 0.005) ring.pop();
         const A = Math.abs(ringArea(ring)); if (ring.length < 3 || A < 20) { tiny++; continue; } if (!ring.every(inScene)) { outside++; continue; }
-        if (S.lots.some(q => Math.abs(Math.abs(ringArea(q.ring)) - A) < 0.05 && Math.hypot(centroid(q.ring)[0] - centroid(ring)[0], centroid(q.ring)[1] - centroid(ring)[1]) < 0.05)) continue;      // same outline already there
+        if (S.lots.some(q => q.set === setOf(r.layer) && Math.abs(Math.abs(ringArea(q.ring)) - A) < 0.05 && Math.hypot(centroid(q.ring)[0] - centroid(ring)[0], centroid(q.ring)[1] - centroid(ring)[1]) < 0.05)) continue;      // same outline already in this set
         const lab = labels.filter(l => pip(ring, l.p[0], l.p[1])).sort((a, b) => a.text.length - b.text.length)[0];
-        S.lots.push({ name: lab ? lab.text.slice(0, 40) : `Lot ${S.lots.length + 1}`, layer: r.layer, ring, type: 'lot', edges: null, edgesManual: false, rules: { ...rules } }); added++; }
-      // an outline that contains other lots is the parent site, not a lot to build on: leave it out
-      const parents = S.lots.filter(a => S.lots.some(b => b !== a && pip(a.ring, ...centroid(b.ring)) && Math.abs(ringArea(a.ring)) > Math.abs(ringArea(b.ring)) * 1.5)); for (const p of parents) { S.lots.splice(S.lots.indexOf(p), 1); added--; }
+        const L = { name: lab ? lab.text.slice(0, 40) : `Lot ${S.lots.length + 1}`, layer: r.layer, set: setOf(r.layer), ring, type: 'lot', edges: null, edgesManual: false, rules: { ...rules } }; S.lots.push(L); fresh.push(L); added++; }
+      // an outline that contains other lots of the same set is the parent site: kept, but not built on (change its type to build on it)
+      const parents = fresh.filter(a => fresh.some(b => b !== a && b.set === a.set && pip(a.ring, ...centroid(b.ring)) && Math.abs(ringArea(a.ring)) > Math.abs(ringArea(b.ring)) * 1.5)); for (const p of parents) p.type = 'parent';
       S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; });
       if (added <= 0) throw new Error(outside ? `${outside} outline(s) read as ${crs === 'eden' ? 'Mount Eden 2000' : 'NZTM2000'}, but none fall inside this model. Check the coordinate system and that the model covers the site` : 'no usable lot outlines found');
       redraw(); C.tab('props');
-      toast(`${added} lot${added === 1 ? '' : 's'} imported from ${file.name}, read as ${crs === 'eden' ? 'Mount Eden 2000' : 'NZTM2000'}${sc !== 1 ? ' in millimetres' : ''}.${parents.length ? ` ${parents.length} outer outline(s) left out as the parent site.` : ''}${outside ? ` ${outside} outline(s) outside the model skipped.` : ''}${tiny ? ` ${tiny} under 20 m² skipped.` : ''} ${num(S.lots[0].rules.maxH) ? '' : 'Open Rules to enter the height limit and other standards from the plan.'}`, 12000);
+      toast(`${added - parents.length} lot${added - parents.length === 1 ? '' : 's'} imported from ${file.name}, read as ${crs === 'eden' ? 'Mount Eden 2000' : 'NZTM2000'}${sc !== 1 ? ' in millimetres' : ''}.${layers.length > 1 ? ` Grouped by DXF layer into ${layers.length} sets.` : ''}${parents.length ? ` ${parents.length} outline(s) around other lots set as parent site (not built on).` : ''}${outside ? ` ${outside} outline(s) outside the model skipped.` : ''}${tiny ? ` ${tiny} under 20 m² skipped.` : ''} ${num(S.lots[0].rules.maxH) ? '' : 'Open Rules to enter the height limit and other standards from the plan.'}`, 12000);
       if (!num(S.lots[0].rules.maxH)) openDlg(null);
     } catch (e) { toast('Could not import the boundaries: ' + (e.message || e), 11000); } finally { await busy(''); }
   }
   $('lotImport').onclick = () => $('lotFile').click(); $('lotFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importDxf(f); };
-  for (const id of ['lotShowB', 'lotShowS', 'lotShowE']) $(id).onchange = () => { if (G.lines) G.lines.children.forEach(l => { l.visible = l.userData.setback ? $('lotShowS').checked : $('lotShowB').checked; }); if (G.env) G.env.visible = $('lotShowE').checked; renderKey(); dirty(); };
   $('lotRulesAll').onclick = () => openDlg(null); $('lotClear').onclick = () => { S.lots.length = 0; redraw(); };
 
   // ------------------------------------------------------------ rules dialog
@@ -337,22 +349,22 @@ export function installLots(C) {
       const tt = document.createElementNS(NS, 'title'); tt.textContent = `${dlgEdges[i]}, ${Math.hypot(q[0] - p[0], q[1] - p[1]).toFixed(1)} m`; ln.append(tt); ln.onclick = () => { dlgEdges[i] = CLS[(CLS.indexOf(dlgEdges[i]) + 1) % 3]; drawPlan(); }; svg.append(ln); });
   }
   function fillPresets() { const s = $('lotPreset'); s.replaceChildren(el('option', { value: '', textContent: 'Saved rule sets…' })); for (const k of Object.keys(presets()).sort()) s.append(el('option', { value: k, textContent: k })); }
-  function openDlg(lot) { if (!S.lots.length) return; dlgLot = lot; dlgEdges = lot ? edgesOf(lot).slice() : null; $('lotDlgTitle').textContent = lot ? `Rules and massing: ${lot.name}` : 'Rules and massing: all lots'; setForm((lot || S.lots[0]).rules); $('lr_all').checked = !lot; $('lr_allRow').hidden = !lot; fillPresets(); drawPlan(); $('lotDlg').hidden = false; }
+  let dlgSet = null;
+  function openDlg(lot, set = null) { if (!S.lots.length) return; dlgLot = lot; dlgSet = lot ? null : set; dlgEdges = lot ? edgesOf(lot).slice() : null; $('lotDlgTitle').textContent = lot ? `Rules and massing: ${lot.name}` : set ? `Rules and massing: ${set}` : 'Rules and massing: all lots'; setForm((lot || S.lots.find(l => !set || l.set === set) || S.lots[0]).rules); $('lr_all').checked = !lot; $('lr_allRow').hidden = !lot; fillPresets(); drawPlan(); $('lotDlg').hidden = false; }
   $('lotPreset').onchange = e => { const p = presets()[e.target.value]; if (p) { setForm({ ...RULE_DEFAULTS, ...p }); $('lotPresetName').value = e.target.value; } };
   $('lotPresetSave').onclick = () => { const n = $('lotPresetName').value.trim(); if (!n) return toast('Name the rule set first, e.g. the plan and zone.', 5000); const all = presets(); all[n] = getForm(); try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage unavailable */ } fillPresets(); $('lotPreset').value = n; toast(`Rule set "${n}" saved on this computer.`, 4000); };
   $('lotPresetDel').onclick = () => { const n = $('lotPreset').value; if (!n) return; const all = presets(); delete all[n]; try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage unavailable */ } fillPresets(); };
   $('lotDlgCancel').onclick = () => { $('lotDlg').hidden = true; };
   $('lotDlgOk').onclick = async () => { const R = getForm(); if (!(num(R.maxH) > 0)) return toast('Enter the maximum height from the plan.', 5000); if ((num(R.rpH) == null) !== (num(R.rpA) == null)) return toast('Enter both the recession plane height and angle, or neither.', 6000);
-    const targets = dlgLot && !$('lr_all').checked ? [dlgLot] : S.lots; for (const l of targets) { l.rules = { ...R }; if (!l.rect || l.rect.auto) l.rect = null; } S.lotRules = { ...R }; if (dlgLot) { dlgLot.edges = dlgEdges.slice(); dlgLot.edgesManual = true; }
+    const targets = dlgLot && !$('lr_all').checked ? [dlgLot] : dlgSet ? S.lots.filter(l => l.set === dlgSet) : S.lots; for (const l of targets) { l.rules = { ...R }; if (!l.rect || l.rect.auto) l.rect = null; } S.lotRules = { ...R }; if (dlgLot) { dlgLot.edges = dlgEdges.slice(); dlgLot.edgesManual = true; }
     $('lotDlg').hidden = true; await busy('Building the envelopes and complying mass…'); try { redraw(); } finally { await busy(''); }
     const bad = S.lots.filter(l => l.result && !l.result.ok && !l.result.road); if (bad.length) toast(`${bad.length} lot(s) could not be built: ${bad[0].name}: ${bad[0].result.why}.`, 8000); };
 
   // ------------------------------------------------------------ hooks: key, context rebuild, project files
-  const prevKey = S.extraKey; S.extraKey = () => { const out = prevKey ? prevKey() : []; if (S.lots.length && G.lines) { if ($('lotShowB').checked) out.push({ label: 'Proposed lot boundary', color: '#20242a', line: true }); if ($('lotShowS').checked && G.lines.children.some(l => l.userData.setback)) out.push({ label: 'Setback line (as entered)', color: '#c0392b', line: true }); if ($('lotShowE').checked && G.env && G.env.children.length) out.push({ label: 'Permitted envelope: height, recession planes, setbacks (as entered)', color: '#6d8fb3' }); } return out; };
   const prevCtx = S.onContext; S.onContext = () => { prevCtx?.(); if (S.lots.length) { S.lots.forEach(q => { if (!q.edgesManual) q.edges = null; }); redraw(); } };
-  const snapshot = () => ({ lots: S.lots.map(l => ({ name: l.name, layer: l.layer, ring: l.ring, type: l.type, edges: l.edges, edgesManual: l.edgesManual, rules: l.rules, rect: l.rect && !l.rect.auto ? l.rect : null })), show: { b: $('lotShowB').checked, s: $('lotShowS').checked, e: $('lotShowE').checked }, massColor: S.layers.find(l => l.lot)?.color || null, massVisible: S.layers.find(l => l.lot)?.visible !== false });
+  const snapshot = () => ({ lots: S.lots.map(l => ({ name: l.name, layer: l.layer, ring: l.ring, type: l.type, edges: l.edges, edgesManual: l.edgesManual, rules: l.rules, rect: l.rect && !l.rect.auto ? l.rect : null, set: l.set, hidden: !!l.hidden })), style: Object.fromEntries(S.layers.filter(l => l.lot).map(L => [L.id, { color: L.color, visible: L.visible, opacity: L.opacity }])) });
   const clear = () => { deselectMass(); S.lots.length = 0; redraw(); };
-  const restore = (P) => { S.lots.length = 0; if (!P || !P.lots) { redraw(); return; } for (const l of P.lots) S.lots.push({ ...l, rules: { ...RULE_DEFAULTS, ...l.rules } }); if (P.show) { $('lotShowB').checked = P.show.b; $('lotShowS').checked = P.show.s; $('lotShowE').checked = P.show.e; } S.lotMassColor = P.massColor || undefined; S.lotMassVisible = P.massVisible; redraw(); };
+  const restore = (P) => { S.lots.length = 0; S.lotStyle = { ...(P && P.style || {}) }; if (P && P.massColor) S.lotStyle.lotmass = { ...(S.lotStyle.lotmass || {}), color: P.massColor, visible: P.massVisible !== false }; if (!P || !P.lots) { redraw(); return; } for (const l of P.lots) S.lots.push({ set: 'Imported lots', ...l, rules: { ...RULE_DEFAULTS, ...l.rules } }); redraw(); };
   renderList();
   S.onTool = (n) => { if (n !== 'select') return; const box = $('selList'); box.replaceChildren(); for (const l of S.lots.filter(q => q.result?.ok)) { const b = el('button', { textContent: `Building on ${l.name}` }); b.onclick = () => selectMass(l); box.append(b); } for (const L of S.layers.filter(q => q.kind === 'proposal' && !q.lot)) { const b = el('button', { textContent: L.name }); b.onclick = () => C.select(L); box.append(b); } if (!box.children.length) box.append(el('p', { className: 'hint', textContent: 'Nothing to select yet: import lots or add a building model.' })); };
   return { importDxf, redraw, snapshot, clear, restore, buildLot, openDlg, selectMass, deselectMass };

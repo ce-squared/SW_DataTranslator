@@ -118,6 +118,14 @@ function drawScene() {
 }
 (function loop() { requestAnimationFrame(loop); controls.update(); if (needs) { needs = false; drawScene(); updateNorthArrow(); } })();
 
+// Opacity for any layer, kept by layer id so a rebuilt model keeps it. Envelopes take the value as their own opacity.
+function applyStyle(L) {
+  const op = L.opacity ?? 1; S.layerOp = S.layerOp || {}; S.layerOp[L.id] = op;
+  L.object.traverse(o => { const m = o.material; if (!m) return; for (const x of Array.isArray(m) ? m : [m]) { const u = x.userData; if (u.op0 == null) { u.op0 = x.opacity; u.tr0 = x.transparent; u.dw0 = x.depthWrite; }
+    if (o.userData.envShell) { x.opacity = op; x.transparent = true; } else if (L.id === 'lotenv') x.opacity = Math.min(1, 0.3 + op);
+    else { x.opacity = u.op0 * op; x.transparent = u.tr0 || op < 0.999; x.depthWrite = op < 0.999 ? false : u.dw0; } x.needsUpdate = true; } });
+  dirty();
+}
 function applyVis(L) {
   if (L.id === 'canopy') {                                   // hidden canopy can still cast tree shade
     const cast = S.treeShade && S.sun.on; L.object.visible = L.visible || cast;
@@ -368,6 +376,7 @@ function renderLayers() {
   for (const L of S.layers.slice().sort((p, q) => order(p) - order(q))) {
     const G = groupOf(L); if (G !== lastG) { lastG = G; const n = S.layers.filter(x => groupOf(x) === G), h = el('div', { className: 'lgroup' + (S.layerShut[G] ? ' shut' : '') }, el('span', { textContent: G }), el('span', { className: 'note', textContent: `${n.filter(x => x.visible).length} of ${n.length} shown` })); h.onclick = () => { S.layerShut[G] = !S.layerShut[G]; renderLayers(); }; box.append(h); }
     if (S.layerShut[G]) continue;
+    if (L.opacity == null && S.layerOp && S.layerOp[L.id] != null && S.layerOp[L.id] !== 1) { L.opacity = S.layerOp[L.id]; applyStyle(L); }
     const row = el('div', { className: 'layer' + (S.selected === L ? ' sel' : '') });
     const vis = el('input', { type: 'checkbox', checked: L.visible, title: 'Show / hide' });
     vis.onchange = () => { L.visible = vis.checked; applyVis(L); if (S.selected === L && !L.visible) select(null); dirty(); };
@@ -379,11 +388,14 @@ function renderLayers() {
     } else row.append(el('span', { className: 'swatchless' }));
     const nm = el('span', { className: 'lname', textContent: L.name });
     row.append(nm, el('span', { className: 'note', textContent: L.note || '' }));
-    if (L.kind === 'proposal') {
+    S.layerOpen = S.layerOpen || {}; const more = el('button', { className: 'x lmore' + (S.layerOpen[L.id] ? ' on' : ''), textContent: '⋯', title: 'Opacity' }); more.onclick = () => { S.layerOpen[L.id] = !S.layerOpen[L.id]; renderLayers(); }; row.append(more);
+    if (L.kind === 'proposal' && !L.lot) {
       nm.onclick = () => select(L); nm.classList.add('click');
       const del = el('button', { className: 'x', textContent: '×', title: 'Remove layer' }); del.onclick = () => removeLayer(L); row.append(del);
     }
     box.append(row);
+    if (S.layerOpen[L.id]) { const op = L.opacity ?? 1, sl = el('input', { type: 'range', min: 0.05, max: 1, step: 0.05, value: op, style: 'flex:1' }), val = el('span', { className: 'note', textContent: Math.round(op * 100) + '%', style: 'width:34px;text-align:right' });
+      sl.oninput = () => { L.opacity = +sl.value; val.textContent = Math.round(L.opacity * 100) + '%'; applyStyle(L); }; box.append(el('div', { className: 'layer', style: 'padding-left:24px' }, el('span', { className: 'note', textContent: 'Opacity', style: 'width:48px' }), sl, val)); }
   }
   $('noProp').hidden = S.layers.some(l => l.kind === 'proposal');
 }
@@ -495,6 +507,7 @@ function keyItems() {
   if (vis('verandah')) out.push({ label: 'Verandah / canopy', color: vis('verandah').color });
   if (vis('titles')) out.push({ label: 'Title boundary', color: vis('titles').color, line: true });
   if (vis('treepts') || vis('canopy')) out.push({ label: 'Existing trees (LiDAR)', color: (vis('treepts') || vis('canopy')).color });
+  for (const l of S.layers) if (l.keyLabel && l.visible) out.push({ label: l.keyLabel, color: l.color, line: !!l.keyLine });
   if (S.extraKey) out.push(...S.extraKey());
   return out;
 }
@@ -1012,7 +1025,7 @@ function renderInfo() {
   if (!m) { rows('infoProject', [['Model', 'none loaded']]); rows('infoCrs', []); rows('infoHealth', []); return; }
   const full = m.full_extent_m, props = S.layers.filter(l => l.kind === 'proposal' && !l.lot).length, F = S.flood?.sets?.length || 0, maps = (S.areas?.length || 0) + (S.nets?.length || 0);
   rows('infoProject', [['Name', m.name || '–'], ['Detailed area', `${n(m.extent_m[0])} × ${n(m.extent_m[1])} m`], full ? ['Wider area', `${n(full[0])} × ${n(full[1])} m`] : null, ['LiDAR', m.geo?.captured ? `captured ${m.geo.captured}` : 'capture date not in the file'], S.lidarRef ? ['Source', S.lidarRef.datasetName] : null,
-    ['Proposals', `${props} building${props === 1 ? '' : 's'}, ${S.lots?.length || 0} lot${(S.lots?.length || 0) === 1 ? '' : 's'}`], ['Flood layers', String(F)], ['Map layers', String(maps)]]);
+    ['Proposals', `${props} building${props === 1 ? '' : 's'}, ${(S.lots || []).filter(l => l.type === 'lot').length} lot${(S.lots || []).filter(l => l.type === 'lot').length === 1 ? '' : 's'}`], ['Flood layers', String(F)], ['Map layers', String(maps)]]);
   const o = S.origin || [0, 0]; rows('infoCrs', [['Horizontal', 'NZTM2000 (EPSG:2193), metres'], ['Model origin', `${n(o[0])} E, ${n(o[1])} N`], m.geo?.lat != null ? ['Centre', `${m.geo.lat.toFixed(5)}, ${m.geo.lon.toFixed(5)}`] : null, m.geo?.grid_convergence_deg != null ? ['Grid north', `${m.geo.grid_convergence_deg.toFixed(2)}° from true north`] : null, ['Heights', 'as in the LiDAR file; check its vertical datum'], ['DXF lots', 'Mount Eden 2000 or NZTM2000']]);
   const ctx = S.layers.filter(l => l.kind === 'context').length, o2 = S.shp.outlines?.length, t2 = S.shp.titles?.length;
   rows('infoHealth', [['Model', ctx ? `${ctx} layers built` : 'not built', ctx ? 'ok' : 'warn'], ['Model rules', S.pts ? 'can be changed' : S.lidarRef ? 'locked: LiDAR can be fetched again' : 'locked: saved without LiDAR', S.pts ? 'ok' : 'warn'], ['Outlines', o2 ? `${n(o2)} building outlines` : 'none: buildings from LiDAR alone', o2 ? 'ok' : 'warn'],
@@ -1020,8 +1033,8 @@ function renderInfo() {
     ['Shadows', S.sun.on ? (S.shade.on ? 'on, coloured by source' : 'on') : 'off', '']]);
 }
 setInterval(renderInfo, 900);
-const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab, gizmo, select, pick, solids });
+const LOTS = installLots({ S, $, el, toast, busy, world, dirty, groundAt, clay, removeLayer, renderLayers, renderKey, latLonToNztm, tab: X.tab, gizmo, select, pick, solids, applyStyle });
 $('zoomAll').onclick = frameAll; window.addEventListener('keydown', e => { if (e.key === 'Home' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); frameAll(); } });
 showTool(null);
 const PRJ = installProject({ LOTS, S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
-window.__app = { X, PRJ, LOTS, showTool, renderInfo, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
+window.__app = { X, PRJ, LOTS, showTool, renderInfo, renderLayers, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };

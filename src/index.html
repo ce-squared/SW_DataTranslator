@@ -26,7 +26,7 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .layer { display: flex; align-items: center; gap: 7px; padding: 3px 4px; border-radius: 5px; }
   .layer.sel { background: var(--accsoft); }
-  .layer input[type=color] { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; flex: none; }
+  .layer input[type=color] { width: 20px; height: 20px; padding: 0; border: 1px solid #8f8c84; border-radius: 4px; background: none; flex: none; cursor: pointer; } .layer input[type=color]:hover { border-color: var(--acc); } .lmore { opacity: .55; } .lmore:hover, .lmore.on { opacity: 1; }
   .swatchless { width: 20px; flex: none; }
   .lname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lname.click { cursor: pointer; text-decoration: underline dotted; }
   .note { color: var(--mute); font-size: 11px; white-space: nowrap; }
@@ -221,14 +221,13 @@
     <h2>Proposed lots</h2>
     <div class="row"><button id="lotImport" class="primary" style="flex:1">Import boundaries (DXF)…</button><input id="lotFile" type="file" hidden accept=".dxf"></div>
     <div class="row"><label>Coordinates</label><select id="lotCrs"><option value="auto" selected>Work it out</option><option value="eden">Mount Eden 2000</option><option value="nztm">NZTM2000</option></select><select id="lotUnit" style="flex:none;width:74px" title="Drawing units"><option value="auto" selected>Auto</option><option value="m">Metres</option><option value="mm">mm</option></select></div>
-    <p class="hint" id="lotNone">Lots are read from closed polylines in a text DXF saved in survey coordinates (Mount Eden 2000 or NZTM2000, metres). DWG files cannot be read: use Save As DXF. Text inside a lot becomes its name. An outline around the other lots is taken as the parent site and left out.</p>
+    <p class="hint" id="lotNone">Lots are read from closed polylines in a text DXF saved in survey coordinates (Mount Eden 2000 or NZTM2000, metres). DWG files cannot be read: use Save As DXF. Every closed outline becomes its own site. Text inside a lot becomes its name. Lots are grouped by file, and by DXF layer when the file uses several, so alternative schemes can sit side by side and be shown one at a time. An outline around other lots is marked Parent site (not built on); change its type to build on it.</p>
     <div id="lotList"></div>
     <div id="lotTools" hidden>
-      <div class="row"><button id="lotRulesAll" style="flex:1">Rules and massing for all lots…</button><button id="lotClear" style="flex:none" title="Remove all lots">Clear</button></div>
+      <div class="row"><button id="lotRulesAll" style="flex:1">Rules for every lot…</button><button id="lotClear" style="flex:none" title="Remove all lots">Clear</button></div>
       <div class="row"><button id="lotAlign" style="flex:1" title="Click a corner of your lots, then the matching LINZ title corner: all lots move by that much">Line up with a LINZ corner…</button><button id="lotAlignUndo" style="flex:none" hidden>Undo</button></div>
-      <div class="row"><label class="ck"><input type="checkbox" id="lotShowB" checked> Lots</label><label class="ck"><input type="checkbox" id="lotShowS" checked> Setbacks</label><label class="ck"><input type="checkbox" id="lotShowE" checked> Envelope</label></div>
       <div style="overflow:auto"><table id="lotStats" style="font-size:11px;border-collapse:separate;border-spacing:6px 2px;white-space:nowrap;margin-top:6px"></table></div>
-      <p class="hint">Areas in m². The envelope is the most that height, recession planes and setbacks allow. The building is a set of rectangular blocks of the chosen typology, placed nearest the street, no larger than the coverage allows, and stepped in storey by storey to stay under the envelope and within the floor area ratio. Use Select to move, rotate or resize it. It is a test of the standards as you typed them, not a design and not a statement of what the plan permits. The mass lists under Layers and casts shade as a proposal.</p>
+      <p class="hint">Areas in m². The envelope is the most that height, recession planes and setbacks allow. The building is a set of rectangular blocks of the chosen typology, placed nearest the street, no larger than the coverage allows, and stepped in storey by storey to stay under the envelope and within the floor area ratio. Use Select to move, rotate or resize it. It is a test of the standards as you typed them, not a design and not a statement of what the plan permits. The boundaries, setback lines, envelopes and mass each list under Layers, with show or hide, colour and opacity. The mass casts shade as a proposal.</p>
     </div>
   </section>
   <section data-tab="building" class="tabhide">
