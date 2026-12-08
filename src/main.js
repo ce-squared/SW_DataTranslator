@@ -134,7 +134,11 @@ function tagBuildings(nodes) {
   applyRemoved(nodes);
 }
 // building under a picked triangle, from its own corners (triangle order changes when the pick tree is rebuilt, so never look up by face number)
-function bldOfFace(mesh, f) { const P = mesh.geometry.attributes.position.array; let x = 0, y = 0; for (const v of [f.a, f.b, f.c]) { x += P[v * 3]; y -= P[v * 3 + 2]; } let n = mesh; while (n && !BLD_LAYERS.includes(n.name)) n = n.parent; const nm = n ? n.name : mesh.name; return bAt(x / 3, y / 3, nm === 'verandah' ? 16 : nm === 'walls' ? 2 : 1); }
+function bldOfFace(mesh, f) { const g = mesh.geometry, u = g.userData;
+  // the building ids saved per triangle (also in projects), found by the triangle's own three corners
+  if (u.triB && u.fullIdx) { if (!u.keyB) { u.keyB = new Map(); const I = u.fullIdx; for (let t = 0; t < u.triB.length; t++) if (u.triB[t]) u.keyB.set(triKey(I[t * 3], I[t * 3 + 1], I[t * 3 + 2]), u.triB[t]); } const id = u.keyB.get(triKey(f.a, f.b, f.c)); if (id) return id; }
+  const P = g.attributes.position.array; let x = 0, y = 0; for (const v of [f.a, f.b, f.c]) { x += P[v * 3]; y -= P[v * 3 + 2]; } let n = mesh; while (n && !BLD_LAYERS.includes(n.name)) n = n.parent; const nm = n ? n.name : mesh.name; return bAt(x / 3, y / 3, nm === 'verandah' ? 16 : nm === 'walls' ? 2 : 1); }
+function triKey(a, b, c) { if (a > b) [a, b] = [b, a]; if (b > c) [b, c] = [c, b]; if (a > b) [a, b] = [b, a]; return a + ',' + b + ',' + c; }
 function bldMeshes(nodes) { const out = []; for (const n of nodes || S.layers.filter(l => l.kind === 'context').map(l => l.object)) n.traverse(o => { if (o.isMesh && o.geometry.userData.triB) out.push(o); }); return out; }
 function applyRemoved(nodes) {
   const gone = new Set((S.removedB || []).map(r => r.id).filter(Boolean));
@@ -150,8 +154,10 @@ function selectBuilding(id) {
   for (const m of bldMeshes()) { const g = m.geometry, P = g.attributes.position.array, I = g.userData.fullIdx, tb = g.userData.triB; for (let t = 0; t < tb.length; t++) if (tb[t] === bSel) for (let e = 0; e < 3; e++) { const v = I[t * 3 + e]; pos.push(P[v * 3], P[v * 3 + 1] + 0.03, P[v * 3 + 2]); x0 = Math.min(x0, P[v * 3]); x1 = Math.max(x1, P[v * 3]); y0 = Math.min(y0, -P[v * 3 + 2]); y1 = Math.max(y1, -P[v * 3 + 2]); } }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   bHi = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#e0663a', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); bHi.raycast = () => {}; bHi.renderOrder = 6; world.add(bHi);
-  let cells = 0; const B = S.blab; if (B) for (let k = 0; k < B.lab.length; k++) if (B.lab[k] === bSel) cells++;
-  $('bldInfo').textContent = `Existing building, about ${Math.round(cells * (B ? B.cell * B.cell : 0.25))} m² footprint, ${Math.round(x1 - x0)} × ${Math.round(y1 - y0)} m.`; S.bldSel = { id: bSel, pt: [(x0 + x1) / 2, (y0 + y1) / 2] }; dirty();
+  let area = 0, inPt = null; const B = S.blab; if (B) { let cells = 0; for (let k = 0; k < B.lab.length; k++) if (B.lab[k] === bSel) cells++; area = cells * B.cell * B.cell; }
+  else for (const m of bldMeshes()) { let n = m; while (n && !BLD_LAYERS.includes(n.name)) n = n.parent; if ((n ? n.name : m.name) !== 'roofs') continue; const g = m.geometry, P = g.attributes.position.array, I = g.userData.fullIdx, tb = g.userData.triB;
+    for (let t = 0; t < tb.length; t++) if (tb[t] === bSel) { const [a1, b1, c1] = [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]], ax = P[a1 * 3], ay = -P[a1 * 3 + 2], bx = P[b1 * 3], by = -P[b1 * 3 + 2], cx = P[c1 * 3], cy = -P[c1 * 3 + 2]; area += Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2; if (!inPt) inPt = [(ax + bx + cx) / 3, (ay + by + cy) / 3]; } }
+  $('bldInfo').textContent = `Existing building, about ${Math.round(area)} m² footprint, ${Math.round(x1 - x0)} × ${Math.round(y1 - y0)} m.`; S.bldSel = { id: bSel, pt: inPt || [(x0 + x1) / 2, (y0 + y1) / 2] }; dirty();
 }
 function deleteBuilding() {
   if (!bSel) return; S.removedB = S.removedB || []; const B = S.blab; let pt = S.bldSel.pt;
