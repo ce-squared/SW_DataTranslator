@@ -133,12 +133,14 @@ function tagBuildings(nodes) {
   if (S.removedB && S.removedB.length) for (const r of S.removedB) r.id = bAt(r.pt[0], r.pt[1], 2);
   applyRemoved(nodes);
 }
+// building under a picked triangle, from its own corners (triangle order changes when the pick tree is rebuilt, so never look up by face number)
+function bldOfFace(mesh, f) { const P = mesh.geometry.attributes.position.array; let x = 0, y = 0; for (const v of [f.a, f.b, f.c]) { x += P[v * 3]; y -= P[v * 3 + 2]; } let n = mesh; while (n && !BLD_LAYERS.includes(n.name)) n = n.parent; const nm = n ? n.name : mesh.name; return bAt(x / 3, y / 3, nm === 'verandah' ? 16 : nm === 'walls' ? 2 : 1); }
 function bldMeshes(nodes) { const out = []; for (const n of nodes || S.layers.filter(l => l.kind === 'context').map(l => l.object)) n.traverse(o => { if (o.isMesh && o.geometry.userData.triB) out.push(o); }); return out; }
 function applyRemoved(nodes) {
   const gone = new Set((S.removedB || []).map(r => r.id).filter(Boolean));
   for (const m of bldMeshes(nodes)) { const g = m.geometry, full = g.userData.fullIdx, tb = g.userData.triB, keep = [], map = [];
     for (let t = 0; t < tb.length; t++) if (!gone.has(tb[t])) { keep.push(full[t * 3], full[t * 3 + 1], full[t * 3 + 2]); map.push(t); }
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1)); g.userData.curTri = Int32Array.from(map); if (g.boundsTree) g.computeBoundsTree(); }
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1)); if (g.boundsTree) g.computeBoundsTree(); }
   dirty(); renderRemoved();
 }
 let bSel = null, bHi = null;
@@ -631,7 +633,7 @@ canvas.addEventListener('pointerup', e => {
   if (S.pickHook && S.pickHook(e)) return;
   const props = S.layers.filter(l => l.kind === 'proposal' && l.visible && !l.lot);
   const h = pick(e, props.map(l => l.object));
-  if (!h && S.tool === 'select') { const bm = bldMeshes().filter(m => { let v = true; m.traverseAncestors(a => { if (!a.visible) v = false; }); return v && m.visible; }), hb = pick(e, bm); if (hb && hb.object.geometry.userData.triB) { const g = hb.object.geometry, t = g.userData.curTri ? g.userData.curTri[hb.faceIndex] : hb.faceIndex, id = g.userData.triB[t]; if (id) { selectBuilding(id); return; } } selectBuilding(null); }
+  if (!h && S.tool === 'select') { const bm = bldMeshes().filter(m => { let v = true; m.traverseAncestors(a => { if (!a.visible) v = false; }); return v && m.visible; }), hb = pick(e, bm); if (hb && hb.face) { const id = bldOfFace(hb.object, hb.face); if (id) { selectBuilding(id); return; } } selectBuilding(null); }
   if (h) { const L = props.find(l => { let o = h.object; while (o) { if (o === l.object) return true; o = o.parent; } return false; }); if (L && L !== S.selected) select(L); }
 });
 let lastMove = 0;
@@ -1091,4 +1093,4 @@ showTool(null);
 const PRJ = installProject({ LOTS, clearTrash, applyRemoved: () => applyRemoved(), selectBuilding: (id) => selectBuilding(id), S, THREE, $, toast, busy, camera, controls, dirty, X, saveFile, showRelink: () => { const r = S.lidarRef, on = !S.pts && !!r; $('relinkBox').hidden = !on; if (on) $('relinkInfo').textContent = `Model rules are locked: this project was saved without its LiDAR points. They came from ${r.datasetName} (${r.source}).`; }, installContext, installPoints, addProposal, removeLayer, select, drawSite, renderInputs, buildEnvelope, applyVis, renderViews, renderLayers, updateSun });
 $('bldDel').onclick = deleteBuilding; $('bldDone').onclick = () => selectBuilding(null); $('bldRestoreAll').onclick = () => { S.removedB = []; applyRemoved(); };
 window.addEventListener('keydown', e => { if (!bSel || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return; if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteBuilding(); } else if (e.key === 'Escape') selectBuilding(null); });
-window.__app = { X, PRJ, LOTS, deleteProp, hideProp, restoreProp, showTool, renderInfo, renderLayers, selectBuilding, deleteBuilding, applyRemoved, tagBuildings, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
+window.__app = { getHi: () => bHi, X, PRJ, LOTS, deleteProp, hideProp, restoreProp, showTool, renderInfo, renderLayers, selectBuilding, deleteBuilding, applyRemoved, tagBuildings, loadLidarFiles,  S, handleFiles, loadDemo, rebuild, pickSite, buildEnvelope, exportDiagramSet, planView, northAngle, sunTimes, diagramTimes, fromNZTM, addProposal, THREE, select, exportPNG, enterEye, groundAt, camera, controls, updateSun, sunPosition };
