@@ -304,7 +304,12 @@
     <div class="row"><label>Size</label><select id="expSize"><option value="2480x1754">A3 landscape, 150 dpi</option><option value="4961x3508">A3 landscape, 300 dpi</option><option value="3840x2160">4K 16:9</option><option value="1920x1080">HD 16:9</option></select></div>
     <div class="row"><label style="width:auto;color:inherit"><input type="checkbox" id="expCap" checked> Stamp source, sun and caveat on image</label></div>
     <div class="row"><button id="expBtn" class="primary" style="flex:1">Save PNG</button></div>
-    <div class="row"><button id="expModel" style="flex:1" title="OBJ, metres, Z up, for Vectorworks or SketchUp">Save clay model (OBJ in zip)</button></div>
+    <h2>Export 3D model</h2>
+    <div class="row"><label>Format</label><select id="m3Fmt"><option value="dae">COLLADA .dae (SketchUp)</option><option value="stl">STL, one per layer (zip)</option><option value="obj">OBJ (zip)</option></select></div>
+    <div class="row"><label>Ground</label><select id="m3Gnd"><option value="0">Full detail (0.5 m)</option><option value="1">1 m grid</option><option value="2" selected>2 m grid</option><option value="5">5 m grid</option></select></div>
+    <div class="row"><label style="width:auto;color:inherit"><input type="checkbox" id="m3Prop" checked> Include proposals</label></div>
+    <div class="row"><button id="expModel" style="flex:1">Save 3D model</button></div>
+    <p class="hint">One object per layer, metres, Z up, local origin (NZTM in the README). Visible layers only, so untick any you don't want. A coarser ground keeps SketchUp responsive: full detail is about 2 triangles per 0.5 m cell. In SketchUp: File › Import, choose COLLADA.</p>
     <h2>Export elevation grid</h2>
     <div class="row"><label>Surface</label><select id="demSurf"><option value="dtm">Ground only (DTM)</option><option value="dsm">Ground, buildings and trees (DSM)</option><option value="dsmp">DSM with proposals</option></select></div>
     <div class="row"><label>Cell size</label><select id="demCell"><option value="0.5">0.5 m</option><option value="1" selected>1 m</option><option value="2">2 m</option><option value="5">5 m</option></select></div>

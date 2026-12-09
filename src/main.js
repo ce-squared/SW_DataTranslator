@@ -14,11 +14,12 @@ import { readShp } from './shp.js';
 import { readDbf } from './dbf.js';
 import { readPolyJson } from './geojson.js';
 import appIcon from './icon.png';
-import { buildClay, toOBJ, ROOF_PRESETS } from './process.js';
+import { buildClay, ROOF_PRESETS } from './process.js';
 import { newAcc, terrainGrid, buildCoarse, splitDetail } from './terrain.js';
 import { installProject } from './project.js';
 import { installLots } from './lots.js';
 import { installExtras } from './extras.js';
+import { collect, toDAE, toSTL, toOBJ as objOf } from './export3d.js';
 import { rasterise, toGeoTIFF, toASC, toXYZ, NZTM_PRJ } from './dem.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -719,16 +720,34 @@ function zipStore(files) {                                   // minimal uncompre
   return new Blob([...parts, ...cd, new Uint8Array(e.buffer)], { type: 'application/zip' });
 }
 async function exportModel() {
-  const ctx = S.layers.filter(l => l.kind === 'context'); if (!ctx.length) return toast('Load a context first.');
-  const m = S.meta, geo = m.geo || {}, enc = new TextEncoder();
-  const meshes = {}; for (const l of ctx) { l.object.traverse(o => { if (o.isMesh) meshes[l.id] = { pos: o.geometry.attributes.position.array, idx: o.geometry.index.array }; }); }
-  const readme = [`Clay context model: ${m.name}`, `Source: ${m.source}${geo.captured ? ', LiDAR captured ' + geo.captured : ''} (LINZ / OpenTopography, CC BY 4.0)`, '',
+  const ctx = S.layers.filter(l => l.kind === 'context' && l.visible); if (!S.meta || !ctx.length) return toast('Load a context first.');
+  const fmt = $('m3Fmt').value, m = S.meta, geo = m.geo || {}, enc = new TextEncoder();
+  const pick = [...ctx, ...($('m3Prop').checked ? S.layers.filter(l => l.kind === 'proposal' && l.visible) : [])];
+  await busy('Preparing 3D model…');
+  const gc = +$('m3Gnd').value, gl = gc ? pick.find(l => l.id === 'ground') : null;
+  const meshes = collect(pick.filter(l => l !== gl).map(l => ({ name: l.name || CONTEXT_STYLE[l.id]?.label || l.id, color: l.color || CONTEXT_STYLE[l.id]?.color, objects: [l.object] })), world);
+  if (gl) { // ground resampled onto a regular grid (same sampling as the elevation grid export)
+    const R = rasterise({ objects: [gl.object], world, origin: S.origin, cell: gc, bounds: null }), pos = new Float32Array(R.W * R.H * 3), idx = [], ox = R.E0 - S.origin[0], oy = R.N1 - S.origin[1];
+    for (let i = 0; i < R.H; i++) for (let j = 0; j < R.W; j++) { const k = i * R.W + j; pos[k * 3] = ox + (j + 0.5) * gc; pos[k * 3 + 1] = oy - (i + 0.5) * gc; pos[k * 3 + 2] = R.Z[k]; }
+    const ok = (k) => R.Z[k] !== -9999;
+    for (let i = 0; i + 1 < R.H; i++) for (let j = 0; j + 1 < R.W; j++) { const a = i * R.W + j, b = a + 1, c = a + R.W, d = c + 1;   // rows run north to south: keep faces pointing up
+      if (ok(a) && ok(c) && ok(b)) idx.push(a, c, b); if (ok(b) && ok(c) && ok(d)) idx.push(b, c, d); }
+    const map = new Int32Array(R.W * R.H).fill(-1), P2 = []; for (let t = 0; t < idx.length; t++) { const k = idx[t]; if (map[k] < 0) { map[k] = P2.length / 3; P2.push(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]); } idx[t] = map[k]; }   // keep only vertices that are used
+    meshes.unshift({ name: 'Ground', color: CONTEXT_STYLE.ground.color, pos: Float32Array.from(P2), idx: Uint32Array.from(idx) }); }
+  busy(null); if (!meshes.length) return toast('Nothing visible to export.');
+  const tris = meshes.reduce((a, q) => a + q.idx.length / 3, 0);
+  const readme = [`3D model: ${m.name}`, `Source: ${m.source}${geo.captured ? ', LiDAR captured ' + geo.captured : ''} (LINZ / OpenTopography, CC BY 4.0)`, '',
     'Units: metres. Axes: X east, Y north, Z up (NZVD2016 heights).', `Local origin in NZTM2000: E ${m.origin_nztm[0]}, N ${m.origin_nztm[1]}. Add these to X and Y to georeference.`, '',
-    'Objects: ground, roofs, walls, canopy (solid tree crowns), trunks. Each is a separate object, so delete what you do not need.', 'Measured: ground, roof facets, canopy top. Inferred: walls, trunks, tree undersides, ground under buildings and canopy.',
+    gl ? `Ground resampled to a ${gc} m grid (heights sampled at cell centres from the full model).` : 'Ground at full model detail.',
+    `Objects (one per layer): ${meshes.map(q => `${q.name} (${q.idx.length / 3} triangles)`).join(', ')}.`, 'Measured: ground, roof facets, canopy top. Inferred: walls, trunks, tree undersides, ground under buildings and canopy.',
     'Roofs are simplified to flat facets. Indicative massing only, not a survey and not a visual simulation.', '', 'Processing report:', JSON.stringify(m.report, null, 1)].join('\n');
-  const base = m.name.replace(/\W+/g, '_');
-  await saveFile(`${base}_clay_model.zip`, zipStore([{ name: `${base}_clay.obj`, data: enc.encode(toOBJ(meshes, `${m.name} clay context model`)) }, { name: 'README.txt', data: enc.encode(readme) }]), 'Model saved.');
+  const base = m.name.replace(/\W+/g, '_'), title = `${m.name} clay context model`;
+  if (fmt === 'dae') await saveFile(`${base}_sketchup.zip`, zipStore([{ name: `${base}.dae`, data: enc.encode(toDAE(meshes, title)) }, { name: 'README.txt', data: enc.encode(readme) }]), `Model saved (${tris.toLocaleString()} triangles).`);
+  else if (fmt === 'stl') await saveFile(`${base}_stl.zip`, zipStore([...meshes.map((q, k) => ({ name: `${base}_${String(k + 1).padStart(2, '0')}_${q.name.replace(/\W+/g, '_')}.stl`, data: toSTL(q) })), { name: 'README.txt', data: enc.encode(readme) }]), 'Model saved.');
+  else await saveFile(`${base}_obj.zip`, zipStore([{ name: `${base}.obj`, data: enc.encode(objOf(meshes, title)) }, { name: 'README.txt', data: enc.encode(readme) }]), 'Model saved.');
+  S.last3D = { fmt, layers: meshes.map(q => q.name), tris };
 }
+$('m3Fmt').onchange = () => { $('m3Gnd').value = $('m3Fmt').value === 'dae' ? '2' : '0'; };
 $('expModel').onclick = () => exportModel().catch(e => toast('Export failed: ' + e.message));
 $('demBtn').onclick = () => exportDEM().catch(e => { busy(null); toast('Export failed: ' + e.message, 6000); });
 async function exportDEM() {
