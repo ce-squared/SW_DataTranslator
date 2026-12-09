@@ -19,6 +19,7 @@ import { newAcc, terrainGrid, buildCoarse, splitDetail } from './terrain.js';
 import { installProject } from './project.js';
 import { installLots } from './lots.js';
 import { installExtras } from './extras.js';
+import { rasterise, toGeoTIFF, toASC, toXYZ, NZTM_PRJ } from './dem.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
@@ -729,6 +730,23 @@ async function exportModel() {
   await saveFile(`${base}_clay_model.zip`, zipStore([{ name: `${base}_clay.obj`, data: enc.encode(toOBJ(meshes, `${m.name} clay context model`)) }, { name: 'README.txt', data: enc.encode(readme) }]), 'Model saved.');
 }
 $('expModel').onclick = () => exportModel().catch(e => toast('Export failed: ' + e.message));
+$('demBtn').onclick = () => exportDEM().catch(e => { busy(null); toast('Export failed: ' + e.message, 6000); });
+async function exportDEM() {
+  if (!S.meta) return toast('Load a context first.');
+  const surf = $('demSurf').value, cell = +$('demCell').value, wide = $('demArea').value === 'wide', fmt = $('demFmt').value;
+  const ids = ['ground', ...(wide ? ['far_ground'] : []), ...(surf !== 'dtm' ? ['roofs', 'verandah', 'canopy', ...(wide ? ['far_buildings'] : [])] : [])];
+  const objs = S.layers.filter(l => ids.includes(l.id)).map(l => l.object);
+  if (surf === 'dsmp') for (const L of S.layers) if (L.kind === 'proposal' && L.visible) objs.push(L.object);
+  let bounds = null; if (!wide) { const g = S.layers.find(l => l.id === 'ground'); if (g) { const bb = new THREE.Box3().setFromObject(g.object); bounds = { x0: bb.min.x, x1: bb.max.x, y0: -bb.max.z, y1: -bb.min.z }; } }
+  await busy('Building elevation grid…'); await new Promise(r => setTimeout(r, 30));
+  const R = rasterise({ objects: objs, world, origin: S.origin, cell, bounds });
+  const base = `${S.meta.name.replace(/\W+/g, '_')}_${surf === 'dtm' ? 'DTM' : surf === 'dsm' ? 'DSM' : 'DSM_proposals'}_${String(cell).replace('.', 'p')}m`, enc = new TextEncoder();
+  busy(null);
+  if (fmt === 'tif') await saveFile(base + '.tif', new Blob([toGeoTIFF(R)], { type: 'image/tiff' }), 'Elevation grid saved.');
+  else if (fmt === 'asc') await saveFile(base + '.zip', zipStore([{ name: base + '.asc', data: enc.encode(toASC(R)) }, { name: base + '.prj', data: enc.encode(NZTM_PRJ) }]), 'Elevation grid saved.');
+  else await saveFile(base + '.xyz', new Blob([toXYZ(R)], { type: 'text/plain' }), 'Elevation points saved.');
+  S.lastDEM = { W: R.W, H: R.H, E0: R.E0, N1: R.N1, filled: R.filled };
+}
 $('expBtn').onclick = () => exportPNG().catch(e => toast('Export failed: ' + e.message));
 
 // ------------------------------------------------------------------ drop + boot
